@@ -67,7 +67,7 @@ pub fn build_thread_read_request(id: u64, thread_id: &str) -> Value {
         "method": "thread/read",
         "params": {
             "threadId": thread_id,
-            "includeTurns": true,
+            "includeTurns": false,
         }
     })
 }
@@ -552,6 +552,16 @@ pub fn parse_server_notification(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_thread_read_request_disables_include_turns() {
+        let req = build_thread_read_request(7, "thr_42");
+        assert_eq!(req["jsonrpc"], "2.0");
+        assert_eq!(req["id"], 7);
+        assert_eq!(req["method"], "thread/read");
+        assert_eq!(req["params"]["threadId"], "thr_42");
+        assert_eq!(req["params"]["includeTurns"], false);
+    }
 
     #[test]
     fn normalizes_thread_read_response_items() {
