@@ -10,7 +10,7 @@ Guidelines for coding agents working in `harness-api`.
 ## Validation
 
 Before committing:
-- Run `cargo check` (and `cargo test` once tests exist).
+- Run `make lint` (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `./scripts/lint-arch.sh`).
 - Verify migrations cleanly with `make db-reset` and `make db-status`.
 - Ensure local artifacts (`harness.db`, `workspaces/`, `/target`) remain untracked.
 
@@ -20,6 +20,8 @@ Read only the `.agents/` guide(s) that match the current task.
 
 | Task | Read |
 |---|---|
-| Workstreams, workspaces, RBAC, or Codex process lifecycle | `.agents/architecture.md` |
+| High-level architecture, workspaces, RBAC, or Codex process lifecycle | `.agents/architecture.md` |
+| DDD folder structure, Value Objects, model validation, or lint rules | `.agents/domain-rules.md` |
 | SQLite schema, migrations, IDs, or timestamps | `.agents/database.md` |
 | Commit messages or git hooks | `.agents/git.md` |
+| Working on the `workstreams` feature | `.agents/features/workstreams.md` |

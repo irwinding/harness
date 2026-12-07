@@ -11,10 +11,12 @@ if printf '%s\n' "$staged" | grep -Eq '(^|/)harness\.db(-wal|-shm)?$|^workspaces
   exit 1
 fi
 
-# Run formatting and compile checks when Rust sources or Cargo.toml change
+# Run formatting, clippy, and DDD architecture checks when Rust sources or Cargo.toml change
 if printf '%s\n' "$staged" | grep -Eq '\.rs$|^Cargo\.toml$'; then
   echo "pre-commit: running cargo fmt --check..."
   cargo fmt --check
-  echo "pre-commit: running cargo check..."
-  cargo check
+  echo "pre-commit: running cargo clippy..."
+  cargo clippy --all-targets -- -D warnings
+  echo "pre-commit: running scripts/lint-arch.sh..."
+  ./scripts/lint-arch.sh
 fi

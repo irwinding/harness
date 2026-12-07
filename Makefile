@@ -1,4 +1,4 @@
-.PHONY: db db-status db-reset run setup-hooks
+.PHONY: db db-status db-reset run lint setup-hooks
 
 db:
 	cargo run --bin migrate
@@ -13,6 +13,11 @@ db-reset:
 
 run:
 	cargo run --bin harness-api
+
+lint:
+	cargo fmt --check
+	cargo clippy --all-targets -- -D warnings
+	./scripts/lint-arch.sh
 
 setup-hooks:
 	git config core.hooksPath .githooks
