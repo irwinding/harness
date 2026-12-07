@@ -1,5 +1,6 @@
 use axum::{Router, routing::get};
 use harness_api::{agents, db, state::AppState, workstreams};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 async fn health() -> &'static str {
@@ -29,6 +30,7 @@ async fn main() {
 
     let state = AppState {
         db: Arc::new(Mutex::new(conn)),
+        workspaces_dir: PathBuf::from("workspaces"),
     };
 
     let app = Router::new()

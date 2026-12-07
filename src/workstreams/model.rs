@@ -1,6 +1,7 @@
 use crate::agents::model::Agent;
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug)]
 pub enum WorkstreamError {
     InvalidName,
     NotFound,
@@ -66,4 +67,40 @@ pub struct Workstream {
 pub struct CreateWorkstreamResponse {
     pub workstream: Workstream,
     pub orchestrator: Agent,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workstream_name_trims_valid_input() {
+        let name = WorkstreamName::parse("  Fix auth bug \n".to_string()).unwrap();
+        assert_eq!(name.into_inner(), "Fix auth bug");
+    }
+
+    #[test]
+    fn workstream_name_rejects_empty_and_whitespace() {
+        assert!(matches!(
+            WorkstreamName::parse("".to_string()),
+            Err(WorkstreamError::InvalidName)
+        ));
+        assert!(matches!(
+            WorkstreamName::parse("   \t\n ".to_string()),
+            Err(WorkstreamError::InvalidName)
+        ));
+    }
+
+    #[test]
+    fn workstream_status_round_trips() {
+        assert_eq!(
+            WorkstreamStatus::parse_str(WorkstreamStatus::Active.as_str()),
+            Some(WorkstreamStatus::Active)
+        );
+        assert_eq!(
+            WorkstreamStatus::parse_str(WorkstreamStatus::Archived.as_str()),
+            Some(WorkstreamStatus::Archived)
+        );
+        assert_eq!(WorkstreamStatus::parse_str("unknown"), None);
+    }
 }

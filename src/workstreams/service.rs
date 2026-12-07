@@ -6,15 +6,17 @@ use crate::agents::model::{Agent, AgentStatus};
 use crate::shared;
 use rusqlite::Connection;
 use std::fs;
+use std::path::Path;
 
 pub fn create_workstream(
     conn: &mut Connection,
+    workspaces_dir: &Path,
     name: WorkstreamName,
 ) -> Result<CreateWorkstreamResponse, WorkstreamError> {
     let ws_id = shared::new_id();
     let orch_id = shared::new_id();
     let now = shared::now_utc();
-    let workspace_path = format!("workspaces/{ws_id}");
+    let workspace_path = workspaces_dir.join(&ws_id).to_string_lossy().into_owned();
 
     fs::create_dir_all(&workspace_path).map_err(|e| WorkstreamError::Internal(e.to_string()))?;
 

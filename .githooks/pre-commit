@@ -19,4 +19,6 @@ if printf '%s\n' "$staged" | grep -Eq '\.rs$|^Cargo\.toml$'; then
   cargo clippy --all-targets -- -D warnings
   echo "pre-commit: running scripts/lint-arch.sh..."
   ./scripts/lint-arch.sh
+  echo "pre-commit: running cargo test..."
+  cargo test
 fi

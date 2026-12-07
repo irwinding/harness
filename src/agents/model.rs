@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug)]
 pub enum AgentError {
     InvalidName,
     WorkstreamNotFound,
@@ -76,4 +77,40 @@ pub struct Agent {
 pub struct AgentDetail {
     pub agent: Agent,
     pub permissions: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_name_trims_valid_input() {
+        let name = AgentName::parse("  Inspect logs  ".to_string()).unwrap();
+        assert_eq!(name.into_inner(), "Inspect logs");
+    }
+
+    #[test]
+    fn agent_name_rejects_empty_and_whitespace() {
+        assert!(matches!(
+            AgentName::parse("".to_string()),
+            Err(AgentError::InvalidName)
+        ));
+        assert!(matches!(
+            AgentName::parse("   ".to_string()),
+            Err(AgentError::InvalidName)
+        ));
+    }
+
+    #[test]
+    fn agent_status_round_trips() {
+        for status in [
+            AgentStatus::Idle,
+            AgentStatus::Running,
+            AgentStatus::Done,
+            AgentStatus::Error,
+        ] {
+            assert_eq!(AgentStatus::parse_str(status.as_str()), Some(status));
+        }
+        assert_eq!(AgentStatus::parse_str("bogus"), None);
+    }
 }

@@ -26,7 +26,8 @@ pub async fn create(
 ) -> Result<(StatusCode, Json<CreateWorkstreamResponse>), (StatusCode, String)> {
     let name = WorkstreamName::parse(body.name).map_err(map_err)?;
     let mut conn = state.db.lock().unwrap();
-    let created = service::create_workstream(&mut conn, name).map_err(map_err)?;
+    let created =
+        service::create_workstream(&mut conn, &state.workspaces_dir, name).map_err(map_err)?;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
