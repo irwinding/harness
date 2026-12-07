@@ -1,5 +1,27 @@
 use serde::{Deserialize, Serialize};
 
+pub enum WorkstreamError {
+    InvalidName,
+    NotFound,
+    Internal(String),
+}
+
+pub struct WorkstreamName(String);
+
+impl WorkstreamName {
+    pub fn parse(raw: String) -> Result<Self, WorkstreamError> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(WorkstreamError::InvalidName);
+        }
+        Ok(Self(trimmed.to_string()))
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
 #[derive(Deserialize)]
 pub struct CreateWorkstreamRequest {
     pub name: String,
