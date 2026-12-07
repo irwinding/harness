@@ -1,0 +1,57 @@
+:root {
+  /* Surfaces */
+  --background: #FAF9F6;
+  --foreground: #1C1917;
+  --card: #FFFFFF;
+  --card-foreground: #1C1917;
+  --popover: #FFFFFF;
+  --popover-foreground: #1C1917;
+
+  /* Sidebar & muted surfaces */
+  --sidebar: #F3F1EC;
+  --sidebar-foreground: #1C1917;
+  --sidebar-border: #E5E1D8;
+  --sidebar-accent: #EAE6DC;
+  --sidebar-accent-foreground: #1C1917;
+  --muted: #F3F1EC;
+  --muted-foreground: #57534E;
+  --accent: #F3F1EC;
+  --accent-foreground: #1C1917;
+
+  /* Brand & semantic accents */
+  --primary: #B45309;
+  --primary-foreground: #FFFFFF;
+  --secondary: #EAE6DC;
+  --secondary-foreground: #1C1917;
+  --destructive: #B91C1C;
+  --destructive-foreground: #FFFFFF;
+
+  /* Borders, inputs, focus */
+  --border: #E5E1D8;
+  --input: #D6D1C6;
+  --ring: #B45309;
+
+  /* Radius */
+  --radius: 0.5rem;
+
+  /* Domain status tokens (mapped 1:1 to Rust enums) */
+  --status-sage-bg: #ECF3EE;
+  --status-sage-fg: #2E5A3C;
+  --status-sage-border: #C5DBC9;
+  --status-sage-dot: #3D7A52;
+
+  --status-amber-bg: #FEF3E2;
+  --status-amber-fg: #9A4A0A;
+  --status-amber-border: #F5D5A8;
+  --status-amber-dot: #D97706;
+
+  --status-stone-bg: #F0EDE6;
+  --status-stone-fg: #57534E;
+  --status-stone-border: #DDD7CB;
+  --status-stone-dot: #8C857B;
+
+  --status-crimson-bg: #FCECEC;
+  --status-crimson-fg: #991B1B;
+  --status-crimson-border: #F3C3C3;
+  --status-crimson-dot: #B91C1C;
+}
