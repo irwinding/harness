@@ -1,57 +1,252 @@
-:root {
-  /* Surfaces */
-  --background: #FAF9F6;
-  --foreground: #1C1917;
-  --card: #FFFFFF;
-  --card-foreground: #1C1917;
-  --popover: #FFFFFF;
-  --popover-foreground: #1C1917;
-
-  /* Sidebar & muted surfaces */
-  --sidebar: #F3F1EC;
-  --sidebar-foreground: #1C1917;
-  --sidebar-border: #E5E1D8;
-  --sidebar-accent: #EAE6DC;
-  --sidebar-accent-foreground: #1C1917;
-  --muted: #F3F1EC;
-  --muted-foreground: #57534E;
-  --accent: #F3F1EC;
-  --accent-foreground: #1C1917;
-
-  /* Brand & semantic accents */
+/* Solar Dusk (Light — default) */
+:root,
+:root[data-theme="solar-dusk"] {
+  --background: #FDFBF7;
+  --foreground: #4A3B33;
+  --card: #F8F4EE;
+  --card-foreground: #4A3B33;
+  --popover: #F8F4EE;
+  --popover-foreground: #4A3B33;
   --primary: #B45309;
   --primary-foreground: #FFFFFF;
-  --secondary: #EAE6DC;
-  --secondary-foreground: #1C1917;
-  --destructive: #B91C1C;
+  --secondary: #E4C090;
+  --secondary-foreground: #57534E;
+  --muted: #F1E9DA;
+  --muted-foreground: #78716C;
+  --accent: #F2DABA;
+  --accent-foreground: #57534E;
+  --destructive: #991B1B;
   --destructive-foreground: #FFFFFF;
-
-  /* Borders, inputs, focus */
-  --border: #E5E1D8;
-  --input: #D6D1C6;
+  --border: #E4D9BC;
+  --input: #E4D9BC;
   --ring: #B45309;
+  --sidebar: #F1E9DA;
+  --sidebar-foreground: #4A3B33;
+  --sidebar-primary: #B45309;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #A16207;
+  --sidebar-accent-foreground: #FFFFFF;
+  --sidebar-border: #E4D9BC;
+  --sidebar-ring: #B45309;
+  --radius: 0.3rem;
+  --theme-font-sans: "Oxanium", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --theme-font-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Radius */
+  /* Domain status & role tokens (Light) */
+  --status-sage-bg: #EAF3EC;
+  --status-sage-fg: #275336;
+  --status-sage-border: #C0D9C5;
+  --status-sage-dot: #38754C;
+
+  --status-amber-bg: #FEF1DC;
+  --status-amber-fg: #9A4A0A;
+  --status-amber-border: #F2CFA0;
+  --status-amber-dot: #D97706;
+
+  --status-stone-bg: #EFE7D8;
+  --status-stone-fg: #57534E;
+  --status-stone-border: #DDD2BC;
+  --status-stone-dot: #8C8275;
+
+  --status-crimson-bg: #FCEAEA;
+  --status-crimson-fg: #991B1B;
+  --status-crimson-border: #F1C0C0;
+  --status-crimson-dot: #B91C1C;
+
+  --role-orchestrator-bg: #FEF1DC;
+  --role-orchestrator-fg: #9A4A0A;
+  --role-orchestrator-border: #F2CFA0;
+
+  --role-worker-bg: #EFE7D8;
+  --role-worker-fg: #57534E;
+  --role-worker-border: #DDD2BC;
+}
+
+/* Solar Dusk (Dark) */
+.dark[data-theme="solar-dusk"] {
+  --background: #1C1917;
+  --foreground: #F5F5F4;
+  --card: #292524;
+  --card-foreground: #F5F5F4;
+  --popover: #292524;
+  --popover-foreground: #F5F5F4;
+  --primary: #F97316;
+  --primary-foreground: #FFFFFF;
+  --secondary: #57534E;
+  --secondary-foreground: #E7E5E4;
+  --muted: #201D1A;
+  --muted-foreground: #A8A29E;
+  --accent: #1E4252;
+  --accent-foreground: #E7E5E4;
+  --destructive: #DC2626;
+  --destructive-foreground: #FFFFFF;
+  --border: #44403C;
+  --input: #44403C;
+  --ring: #F97316;
+  --sidebar: #292524;
+  --sidebar-foreground: #F5F5F4;
+  --sidebar-primary: #F97316;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #0EA5E9;
+  --sidebar-accent-foreground: #0C2A4D;
+  --sidebar-border: #44403C;
+  --sidebar-ring: #F97316;
+  --radius: 0.3rem;
+  --theme-font-sans: "Oxanium", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --theme-font-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Domain status & role tokens (Dark) */
+  --status-sage-bg: #162B1F;
+  --status-sage-fg: #86EFAC;
+  --status-sage-border: #275039;
+  --status-sage-dot: #4ADE80;
+
+  --status-amber-bg: #33200D;
+  --status-amber-fg: #FDBA74;
+  --status-amber-border: #663E18;
+  --status-amber-dot: #FB923C;
+
+  --status-stone-bg: #2E2A28;
+  --status-stone-fg: #D6D3D1;
+  --status-stone-border: #4B4642;
+  --status-stone-dot: #A8A29E;
+
+  --status-crimson-bg: #381519;
+  --status-crimson-fg: #FCA5A5;
+  --status-crimson-border: #69262E;
+  --status-crimson-dot: #F87171;
+
+  --role-orchestrator-bg: #33200D;
+  --role-orchestrator-fg: #FDBA74;
+  --role-orchestrator-border: #663E18;
+
+  --role-worker-bg: #2E2A28;
+  --role-worker-fg: #D6D3D1;
+  --role-worker-border: #4B4642;
+}
+
+/* Cosmic Night (Light) */
+:root[data-theme="cosmic-night"] {
+  --background: #F5F5FF;
+  --foreground: #2A2A4A;
+  --card: #FFFFFF;
+  --card-foreground: #2A2A4A;
+  --popover: #FFFFFF;
+  --popover-foreground: #2A2A4A;
+  --primary: #6E56CF;
+  --primary-foreground: #FFFFFF;
+  --secondary: #E4DFFF;
+  --secondary-foreground: #4A4080;
+  --muted: #F0F0FA;
+  --muted-foreground: #6C6C8A;
+  --accent: #D8E6FF;
+  --accent-foreground: #2A2A4A;
+  --destructive: #FF5470;
+  --destructive-foreground: #FFFFFF;
+  --border: #E0E0F0;
+  --input: #E0E0F0;
+  --ring: #6E56CF;
+  --sidebar: #F0F0FA;
+  --sidebar-foreground: #2A2A4A;
+  --sidebar-primary: #6E56CF;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #D8E6FF;
+  --sidebar-accent-foreground: #2A2A4A;
+  --sidebar-border: #E0E0F0;
+  --sidebar-ring: #6E56CF;
   --radius: 0.5rem;
+  --theme-font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --theme-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Domain status tokens (mapped 1:1 to Rust enums) */
-  --status-sage-bg: #ECF3EE;
-  --status-sage-fg: #2E5A3C;
-  --status-sage-border: #C5DBC9;
-  --status-sage-dot: #3D7A52;
+  /* Domain status & role tokens (Cosmic Light) */
+  --status-sage-bg: #E8F6EE;
+  --status-sage-fg: #1F5C3A;
+  --status-sage-border: #BBE2CB;
+  --status-sage-dot: #2E8B57;
 
   --status-amber-bg: #FEF3E2;
   --status-amber-fg: #9A4A0A;
   --status-amber-border: #F5D5A8;
   --status-amber-dot: #D97706;
 
-  --status-stone-bg: #F0EDE6;
-  --status-stone-fg: #57534E;
-  --status-stone-border: #DDD7CB;
-  --status-stone-dot: #8C857B;
+  --status-stone-bg: #EEEEF8;
+  --status-stone-fg: #545478;
+  --status-stone-border: #D6D6EA;
+  --status-stone-dot: #7E7EA3;
 
-  --status-crimson-bg: #FCECEC;
-  --status-crimson-fg: #991B1B;
-  --status-crimson-border: #F3C3C3;
-  --status-crimson-dot: #B91C1C;
+  --status-crimson-bg: #FFECEF;
+  --status-crimson-fg: #B81D3A;
+  --status-crimson-border: #F9C0CB;
+  --status-crimson-dot: #E11D48;
+
+  --role-orchestrator-bg: #EDE9FE;
+  --role-orchestrator-fg: #5B21B6;
+  --role-orchestrator-border: #D4C8FA;
+
+  --role-worker-bg: #EEEEF8;
+  --role-worker-fg: #545478;
+  --role-worker-border: #D6D6EA;
+}
+
+/* Cosmic Night (Dark) */
+.dark[data-theme="cosmic-night"] {
+  --background: #0F0F1A;
+  --foreground: #E2E2F5;
+  --card: #1A1A2E;
+  --card-foreground: #E2E2F5;
+  --popover: #1A1A2E;
+  --popover-foreground: #E2E2F5;
+  --primary: #A48FFF;
+  --primary-foreground: #0F0F1A;
+  --secondary: #2D2B55;
+  --secondary-foreground: #C4C2FF;
+  --muted: #222244;
+  --muted-foreground: #A0A0C0;
+  --accent: #303060;
+  --accent-foreground: #E2E2F5;
+  --destructive: #FF5470;
+  --destructive-foreground: #FFFFFF;
+  --border: #303052;
+  --input: #303052;
+  --ring: #A48FFF;
+  --sidebar: #1A1A2E;
+  --sidebar-foreground: #E2E2F5;
+  --sidebar-primary: #A48FFF;
+  --sidebar-primary-foreground: #0F0F1A;
+  --sidebar-accent: #303060;
+  --sidebar-accent-foreground: #E2E2F5;
+  --sidebar-border: #303052;
+  --sidebar-ring: #A48FFF;
+  --radius: 0.5rem;
+  --theme-font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --theme-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Domain status & role tokens (Cosmic Dark) */
+  --status-sage-bg: #122B24;
+  --status-sage-fg: #6EE7B7;
+  --status-sage-border: #1F5143;
+  --status-sage-dot: #34D399;
+
+  --status-amber-bg: #2E2212;
+  --status-amber-fg: #FCD34D;
+  --status-amber-border: #5C431D;
+  --status-amber-dot: #FBBF24;
+
+  --status-stone-bg: #232340;
+  --status-stone-fg: #C5C5E2;
+  --status-stone-border: #3A3A63;
+  --status-stone-dot: #9898BD;
+
+  --status-crimson-bg: #361423;
+  --status-crimson-fg: #FDA4AF;
+  --status-crimson-border: #692340;
+  --status-crimson-dot: #FB7185;
+
+  --role-orchestrator-bg: #2B2452;
+  --role-orchestrator-fg: #C4B5FD;
+  --role-orchestrator-border: #4B3E8C;
+
+  --role-worker-bg: #232340;
+  --role-worker-fg: #C5C5E2;
+  --role-worker-border: #3A3A63;
 }

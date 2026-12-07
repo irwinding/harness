@@ -1,6 +1,6 @@
 import * as React from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Plus, RefreshCw, Terminal, Trash2 } from "lucide-react";
+import { Moon, Plus, RefreshCw, Sun, Terminal, Trash2 } from "lucide-react";
 
 import {
   StatusBadge,
@@ -31,20 +31,97 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
+import {
+  THEME_PRESETS,
+  useTheme,
+  type ThemeMode,
+  type ThemePreset,
+} from "@/lib/theme";
 
 export const Route = createFileRoute("/design-system")({
   component: DesignSystemPage,
 });
 
-const COLOR_TOKENS = [
-  { name: "Background", token: "--background", hex: "#FAF9F6", swatch: "bg-background" },
-  { name: "Card", token: "--card", hex: "#FFFFFF", swatch: "bg-card" },
-  { name: "Sidebar / Muted", token: "--sidebar", hex: "#F3F1EC", swatch: "bg-sidebar" },
-  { name: "Border", token: "--border", hex: "#E5E1D8", swatch: "bg-border" },
-  { name: "Foreground", token: "--foreground", hex: "#1C1917", swatch: "bg-foreground" },
-  { name: "Muted Ink", token: "--muted-foreground", hex: "#57534E", swatch: "bg-muted-foreground" },
-  { name: "Primary Accent", token: "--primary", hex: "#B45309", swatch: "bg-primary" },
-  { name: "Destructive", token: "--destructive", hex: "#B91C1C", swatch: "bg-destructive" },
+interface TokenSpec {
+  name: string;
+  token: string;
+  swatch: string;
+  values: Record<ThemePreset, Record<ThemeMode, string>>;
+}
+
+const COLOR_TOKENS: TokenSpec[] = [
+  {
+    name: "Background",
+    token: "--background",
+    swatch: "bg-background",
+    values: {
+      "solar-dusk": { light: "#FDFBF7", dark: "#1C1917" },
+      "cosmic-night": { light: "#F5F5FF", dark: "#0F0F1A" },
+    },
+  },
+  {
+    name: "Card",
+    token: "--card",
+    swatch: "bg-card",
+    values: {
+      "solar-dusk": { light: "#F8F4EE", dark: "#292524" },
+      "cosmic-night": { light: "#FFFFFF", dark: "#1A1A2E" },
+    },
+  },
+  {
+    name: "Sidebar",
+    token: "--sidebar",
+    swatch: "bg-sidebar",
+    values: {
+      "solar-dusk": { light: "#F1E9DA", dark: "#292524" },
+      "cosmic-night": { light: "#F0F0FA", dark: "#1A1A2E" },
+    },
+  },
+  {
+    name: "Border",
+    token: "--border",
+    swatch: "bg-border",
+    values: {
+      "solar-dusk": { light: "#E4D9BC", dark: "#44403C" },
+      "cosmic-night": { light: "#E0E0F0", dark: "#303052" },
+    },
+  },
+  {
+    name: "Foreground",
+    token: "--foreground",
+    swatch: "bg-foreground",
+    values: {
+      "solar-dusk": { light: "#4A3B33", dark: "#F5F5F4" },
+      "cosmic-night": { light: "#2A2A4A", dark: "#E2E2F5" },
+    },
+  },
+  {
+    name: "Muted Ink",
+    token: "--muted-foreground",
+    swatch: "bg-muted-foreground",
+    values: {
+      "solar-dusk": { light: "#78716C", dark: "#A8A29E" },
+      "cosmic-night": { light: "#6C6C8A", dark: "#A0A0C0" },
+    },
+  },
+  {
+    name: "Primary",
+    token: "--primary",
+    swatch: "bg-primary",
+    values: {
+      "solar-dusk": { light: "#B45309", dark: "#F97316" },
+      "cosmic-night": { light: "#6E56CF", dark: "#A48FFF" },
+    },
+  },
+  {
+    name: "Destructive",
+    token: "--destructive",
+    swatch: "bg-destructive",
+    values: {
+      "solar-dusk": { light: "#991B1B", dark: "#DC2626" },
+      "cosmic-night": { light: "#FF5470", dark: "#FF5470" },
+    },
+  },
 ];
 
 const WORKSTREAM_STATUSES: WorkstreamStatus[] = ["active", "archived"];
@@ -52,28 +129,104 @@ const AGENT_STATUSES: AgentStatus[] = ["idle", "running", "done", "error"];
 const AGENT_ROLES: AgentRole[] = ["orchestrator", "worker"];
 
 function DesignSystemPage() {
+  const { preset, mode, setPreset, setMode } = useTheme();
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [sampleName, setSampleName] = React.useState("payments-refactor");
 
+  const activeMeta =
+    THEME_PRESETS.find((item) => item.id === preset) ?? THEME_PRESETS[0];
+
   return (
     <div className="flex flex-col gap-10 pb-12">
-      <header className="flex flex-col gap-1.5">
-        <div className="flex items-center gap-2">
-          <Badge variant="muted" className="font-mono text-[11px]">
-            warm-light
-          </Badge>
-          <span className="text-xs text-muted-foreground">
-            Tailwind CSS v4 + shadcn/ui
-          </span>
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="muted" className="font-mono text-[11px]">
+              {preset} · {mode}
+            </Badge>
+            <span className="text-xs text-muted-foreground">
+              Tailwind CSS v4 + shadcn/ui + tweakcn presets
+            </span>
+          </div>
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+            Harness Design System
+          </h1>
+          <p className="max-w-2xl text-sm text-muted-foreground">
+            {activeMeta.description}
+          </p>
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-          Harness Design System
-        </h1>
-        <p className="max-w-2xl text-sm text-muted-foreground">
-          Core surfaces, typography, domain status semantics, and reusable UI
-          primitives for managing workstreams and agents.
-        </p>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex rounded-md border border-border bg-card p-1"
+            role="group"
+            aria-label="Select theme preset"
+          >
+            {THEME_PRESETS.map((item) => (
+              <Button
+                key={item.id}
+                size="sm"
+                variant={preset === item.id ? "default" : "ghost"}
+                onClick={() => setPreset(item.id)}
+              >
+                {item.label}
+              </Button>
+            ))}
+          </div>
+
+          <div
+            className="inline-flex rounded-md border border-border bg-card p-1"
+            role="group"
+            aria-label="Select color mode"
+          >
+            <Button
+              size="sm"
+              variant={mode === "light" ? "secondary" : "ghost"}
+              onClick={() => setMode("light")}
+            >
+              <Sun className="size-3.5" />
+              Light
+            </Button>
+            <Button
+              size="sm"
+              variant={mode === "dark" ? "secondary" : "ghost"}
+              onClick={() => setMode("dark")}
+            >
+              <Moon className="size-3.5" />
+              Dark
+            </Button>
+          </div>
+        </div>
       </header>
+
+      <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-4 text-xs sm:grid-cols-5">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-muted-foreground">Preset</span>
+          <code className="font-medium text-foreground">{preset}</code>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-muted-foreground">Mode</span>
+          <code className="font-medium text-foreground">{mode}</code>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-muted-foreground">UI Font</span>
+          <code className="font-medium text-foreground">
+            {activeMeta.fontSans}
+          </code>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-muted-foreground">Mono Font</span>
+          <code className="font-medium text-foreground">
+            {activeMeta.fontMono}
+          </code>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-muted-foreground">Base Radius</span>
+          <code className="font-medium text-foreground">
+            {activeMeta.radius}
+          </code>
+        </div>
+      </div>
 
       <Separator />
 
@@ -81,11 +234,11 @@ function DesignSystemPage() {
       <section className="flex flex-col gap-4">
         <div>
           <h2 className="text-base font-semibold tracking-tight">
-            Color Tokens
+            Color Tokens ({activeMeta.label} ·{" "}
+            {mode === "dark" ? "Dark" : "Light"})
           </h2>
           <p className="text-sm text-muted-foreground">
-            Warm off-white canvas, crisp white cards, soft stone chrome, and
-            terracotta primary accent.
+            Live swatches and hex values for the active tweakcn preset and mode.
           </p>
         </div>
 
@@ -106,7 +259,7 @@ function DesignSystemPage() {
                   {item.token}
                 </code>
                 <code className="text-[11px] text-muted-foreground">
-                  {item.hex}
+                  {item.values[preset][mode]}
                 </code>
               </div>
             </div>
@@ -121,8 +274,8 @@ function DesignSystemPage() {
             Typography & Monospace Tokens
           </h2>
           <p className="text-sm text-muted-foreground">
-            Inter for UI hierarchy; JetBrains Mono for identifiers, workspace
-            paths, and RBAC permissions.
+            {activeMeta.fontSans} for UI hierarchy; {activeMeta.fontMono} for
+            identifiers, workspace paths, and RBAC permissions.
           </p>
         </div>
 
@@ -173,10 +326,10 @@ function DesignSystemPage() {
               </div>
               <div className="flex flex-col gap-1 rounded-md border border-border bg-background p-3">
                 <span className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                  RBAC Permission
+                  RBAC Permissions
                 </span>
                 <code className="text-xs font-medium text-foreground">
-                  agents:spawn · workstreams:write
+                  worker:spawn · workspace:write · workspace:read
                 </code>
               </div>
             </div>
@@ -191,7 +344,8 @@ function DesignSystemPage() {
             Domain Status & Role Badges
           </h2>
           <p className="text-sm text-muted-foreground">
-            Mapped 1:1 to Rust domain enums for workstreams, agents, and roles.
+            Mapped 1:1 to Rust domain enums with accessible light and dark mode
+            contrast.
           </p>
         </div>
 
@@ -315,7 +469,7 @@ function DesignSystemPage() {
               Inputs, Labels & Separator
             </h2>
             <p className="text-sm text-muted-foreground">
-              Form controls with subtle hairline borders and warm terracotta
+              Form controls styled with active theme borders, surfaces, and
               focus rings.
             </p>
           </div>
@@ -346,7 +500,9 @@ function DesignSystemPage() {
               <div className="flex h-6 items-center gap-3 text-xs text-muted-foreground">
                 <span>Horizontal & vertical separators</span>
                 <Separator orientation="vertical" />
-                <code className="text-foreground">1px #E5E1D8</code>
+                <code className="text-foreground">
+                  1px {COLOR_TOKENS[3].values[preset][mode]}
+                </code>
               </div>
             </CardContent>
           </Card>
@@ -394,7 +550,7 @@ function DesignSystemPage() {
                     <DialogTitle>Rename Workstream</DialogTitle>
                     <DialogDescription>
                       This interactive dialog verifies focus trapping, backdrop
-                      styling, and form controls in the Warm Light theme.
+                      styling, and form controls in {activeMeta.label} ({mode}).
                     </DialogDescription>
                   </DialogHeader>
 

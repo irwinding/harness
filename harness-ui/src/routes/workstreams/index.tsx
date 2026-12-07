@@ -80,7 +80,7 @@ function WorkstreamsPlaceholderPage() {
             <div className="flex flex-col gap-1">
               <span className="text-muted-foreground">Required permission</span>
               <code className="font-medium text-foreground">
-                workstreams:read
+                workspace:read
               </code>
             </div>
             <div className="flex flex-col gap-1">

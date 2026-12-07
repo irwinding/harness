@@ -4,9 +4,15 @@ export type WorkstreamStatus = "active" | "archived";
 export type AgentStatus = "idle" | "running" | "done" | "error";
 export type AgentRole = "orchestrator" | "worker";
 
-type StatusTone = "sage" | "amber" | "stone" | "crimson";
+type BadgeTone =
+  | "sage"
+  | "amber"
+  | "stone"
+  | "crimson"
+  | "role-orchestrator"
+  | "role-worker";
 
-const TONE_STYLES: Record<StatusTone, string> = {
+const TONE_STYLES: Record<BadgeTone, string> = {
   sage: "border-[var(--status-sage-border)] bg-[var(--status-sage-bg)] text-[var(--status-sage-fg)]",
   amber:
     "border-[var(--status-amber-border)] bg-[var(--status-amber-bg)] text-[var(--status-amber-fg)]",
@@ -14,9 +20,13 @@ const TONE_STYLES: Record<StatusTone, string> = {
     "border-[var(--status-stone-border)] bg-[var(--status-stone-bg)] text-[var(--status-stone-fg)]",
   crimson:
     "border-[var(--status-crimson-border)] bg-[var(--status-crimson-bg)] text-[var(--status-crimson-fg)]",
+  "role-orchestrator":
+    "border-[var(--role-orchestrator-border)] bg-[var(--role-orchestrator-bg)] text-[var(--role-orchestrator-fg)]",
+  "role-worker":
+    "border-[var(--role-worker-border)] bg-[var(--role-worker-bg)] text-[var(--role-worker-fg)]",
 };
 
-const DOT_STYLES: Record<StatusTone, string> = {
+const DOT_STYLES: Partial<Record<BadgeTone, string>> = {
   sage: "bg-[var(--status-sage-dot)]",
   amber: "bg-[var(--status-amber-dot)]",
   stone: "bg-[var(--status-stone-dot)]",
@@ -25,7 +35,7 @@ const DOT_STYLES: Record<StatusTone, string> = {
 
 const STATUS_META: Record<
   WorkstreamStatus | AgentStatus | AgentRole,
-  { label: string; tone: StatusTone; pulse?: boolean; showDot?: boolean }
+  { label: string; tone: BadgeTone; pulse?: boolean; showDot?: boolean }
 > = {
   // WorkstreamStatus
   active: { label: "Active", tone: "sage", showDot: true },
@@ -38,8 +48,12 @@ const STATUS_META: Record<
   error: { label: "Error", tone: "crimson", showDot: true },
 
   // AgentRole
-  orchestrator: { label: "Orchestrator", tone: "amber", showDot: false },
-  worker: { label: "Worker", tone: "stone", showDot: false },
+  orchestrator: {
+    label: "Orchestrator",
+    tone: "role-orchestrator",
+    showDot: false,
+  },
+  worker: { label: "Worker", tone: "role-worker", showDot: false },
 };
 
 export interface StatusBadgeProps {
@@ -49,6 +63,7 @@ export interface StatusBadgeProps {
 
 export function StatusBadge({ status, className }: StatusBadgeProps) {
   const meta = STATUS_META[status];
+  const dotClass = DOT_STYLES[meta.tone];
 
   return (
     <span
@@ -60,21 +75,18 @@ export function StatusBadge({ status, className }: StatusBadgeProps) {
         className
       )}
     >
-      {meta.showDot && (
+      {meta.showDot && dotClass && (
         <span className="relative flex size-1.5" aria-hidden="true">
           {meta.pulse && (
             <span
               className={cn(
                 "absolute inline-flex h-full w-full animate-ping rounded-full opacity-75",
-                DOT_STYLES[meta.tone]
+                dotClass
               )}
             />
           )}
           <span
-            className={cn(
-              "relative inline-flex size-1.5 rounded-full",
-              DOT_STYLES[meta.tone]
-            )}
+            className={cn("relative inline-flex size-1.5 rounded-full", dotClass)}
           />
         </span>
       )}
