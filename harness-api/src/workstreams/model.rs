@@ -5,13 +5,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug)]
 pub enum WorkstreamError {
     InvalidName,
+    EmptyUpdate,
     InvalidApprovalDecision,
     NotFound,
     ApprovalNotFound,
     Internal(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkstreamStatus {
     Active,
@@ -75,6 +76,36 @@ impl ApprovalDecision {
 #[derive(Deserialize)]
 pub struct CreateWorkstreamRequest {
     pub name: String,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateWorkstreamRequest {
+    pub name: Option<String>,
+    pub status: Option<WorkstreamStatus>,
+}
+
+#[derive(Deserialize)]
+pub struct ListWorkstreamsQuery {
+    #[serde(default)]
+    pub include_archived: bool,
+}
+
+pub struct WorkstreamUpdate {
+    pub name: Option<WorkstreamName>,
+    pub status: Option<WorkstreamStatus>,
+}
+
+impl WorkstreamUpdate {
+    pub fn parse(req: UpdateWorkstreamRequest) -> Result<Self, WorkstreamError> {
+        if req.name.is_none() && req.status.is_none() {
+            return Err(WorkstreamError::EmptyUpdate);
+        }
+        let name = req.name.map(WorkstreamName::parse).transpose()?;
+        Ok(Self {
+            name,
+            status: req.status,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -157,5 +188,31 @@ mod tests {
             ApprovalDecision::parse(""),
             Err(WorkstreamError::InvalidApprovalDecision)
         ));
+    }
+
+    #[test]
+    fn workstream_update_validates_fields() {
+        assert!(matches!(
+            WorkstreamUpdate::parse(UpdateWorkstreamRequest {
+                name: None,
+                status: None,
+            }),
+            Err(WorkstreamError::EmptyUpdate)
+        ));
+        assert!(matches!(
+            WorkstreamUpdate::parse(UpdateWorkstreamRequest {
+                name: Some("   ".to_string()),
+                status: None,
+            }),
+            Err(WorkstreamError::InvalidName)
+        ));
+
+        let parsed = WorkstreamUpdate::parse(UpdateWorkstreamRequest {
+            name: Some("  Updated Name ".to_string()),
+            status: Some(WorkstreamStatus::Archived),
+        })
+        .unwrap();
+        assert_eq!(parsed.name.unwrap().into_inner(), "Updated Name");
+        assert_eq!(parsed.status, Some(WorkstreamStatus::Archived));
     }
 }

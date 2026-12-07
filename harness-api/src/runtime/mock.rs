@@ -48,6 +48,7 @@ struct MockState {
     started_threads: Vec<RecordedThreadStart>,
     started_turns: Vec<RecordedTurnStart>,
     resumed_threads: Vec<String>,
+    shutdown_workstreams: Vec<String>,
     channels: HashMap<String, broadcast::Sender<WorkstreamEvent>>,
 }
 
@@ -58,6 +59,10 @@ pub struct MockCodexRuntime {
 }
 
 impl MockCodexRuntime {
+    pub fn shutdown_workstreams(&self) -> Vec<String> {
+        self.state.lock().unwrap().shutdown_workstreams.clone()
+    }
+
     pub fn new() -> Self {
         Self {
             state: Mutex::new(MockState::default()),
@@ -330,6 +335,20 @@ impl CodexRuntime for MockCodexRuntime {
     fn publish_event(&self, workstream_id: &str, event: WorkstreamEvent) {
         let mut state = self.state.lock().unwrap();
         let _ = Self::channel_for(&mut state, workstream_id).send(event);
+    }
+
+    async fn shutdown_workstream(&self, workstream_id: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.shutdown_workstreams.push(workstream_id.to_string());
+        let to_remove: Vec<String> = state
+            .started_threads
+            .iter()
+            .filter(|t| t.workstream_id == workstream_id)
+            .map(|t| t.thread_id.clone())
+            .collect();
+        for tid in to_remove {
+            state.loaded_threads.remove(&tid);
+        }
     }
 
     async fn shutdown_all(&self) {

@@ -870,6 +870,22 @@ impl CodexRuntime for ProcessCodexRuntime {
         let _ = self.channel_for(workstream_id).send(event);
     }
 
+    async fn shutdown_workstream(&self, workstream_id: &str) {
+        let session = {
+            let mut sessions = self.sessions.lock().await;
+            sessions.remove(workstream_id)
+        };
+
+        if let Some(session) = session {
+            if let Some(handle) = session.reader_task.lock().await.take() {
+                handle.abort();
+            }
+            let mut child = session.child.lock().await;
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+        }
+    }
+
     async fn shutdown_all(&self) {
         let drained: Vec<Arc<WorkstreamSession>> = {
             let mut sessions = self.sessions.lock().await;

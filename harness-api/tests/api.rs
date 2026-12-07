@@ -496,6 +496,140 @@ async fn approval_resolution_and_sse_streaming() {
 }
 
 #[tokio::test]
+async fn patch_workstream_renames_and_validates() {
+    let app = TestApp::new();
+
+    let (status, body) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({ "name": "Initial stream" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: Value = serde_json::from_str(&body).unwrap();
+    let ws_id = created["workstream"]["id"].as_str().unwrap();
+
+    // Valid rename (trimmed)
+    let (status, body) = app
+        .request(
+            "PATCH",
+            &format!("/workstreams/{ws_id}"),
+            Some(json!({ "name": "  Renamed stream  " })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let updated: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(updated["id"], ws_id);
+    assert_eq!(updated["name"], "Renamed stream");
+    assert_eq!(updated["status"], "active");
+
+    // Verify persisted via GET
+    let (status, body) = app
+        .request("GET", &format!("/workstreams/{ws_id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let fetched: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(fetched["name"], "Renamed stream");
+
+    // Blank name -> 400
+    let (status, _) = app
+        .request(
+            "PATCH",
+            &format!("/workstreams/{ws_id}"),
+            Some(json!({ "name": "   " })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Empty body (neither name nor status) -> 400
+    let (status, _) = app
+        .request("PATCH", &format!("/workstreams/{ws_id}"), Some(json!({})))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Missing workstream -> 404
+    let (status, _) = app
+        .request(
+            "PATCH",
+            "/workstreams/nonexistent-id",
+            Some(json!({ "name": "Does not exist" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn patch_workstream_archives_and_filters_list() {
+    let app = TestApp::new();
+
+    let (_, body_a) = app
+        .request("POST", "/workstreams", Some(json!({ "name": "Stream A" })))
+        .await;
+    let created_a: Value = serde_json::from_str(&body_a).unwrap();
+    let ws_a = created_a["workstream"]["id"].as_str().unwrap();
+    let workspace_a = created_a["workstream"]["workspace_path"].as_str().unwrap();
+
+    let (_, body_b) = app
+        .request("POST", "/workstreams", Some(json!({ "name": "Stream B" })))
+        .await;
+    let created_b: Value = serde_json::from_str(&body_b).unwrap();
+    let ws_b = created_b["workstream"]["id"].as_str().unwrap();
+
+    // Archive Stream A
+    let (status, body) = app
+        .request(
+            "PATCH",
+            &format!("/workstreams/{ws_a}"),
+            Some(json!({ "status": "archived" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let archived: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(archived["status"], "archived");
+
+    // Archiving shuts down runtime for Stream A and leaves workspace directory intact
+    assert_eq!(
+        app.mock_runtime.shutdown_workstreams(),
+        vec![ws_a.to_string()]
+    );
+    assert!(std::path::Path::new(workspace_a).exists());
+
+    // Default GET /workstreams returns only active workstreams
+    let (status, body) = app.request("GET", "/workstreams", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let active_list: Vec<Value> = serde_json::from_str(&body).unwrap();
+    assert_eq!(active_list.len(), 1);
+    assert_eq!(active_list[0]["id"], ws_b);
+
+    // GET /workstreams?include_archived=true returns both
+    let (status, body) = app
+        .request("GET", "/workstreams?include_archived=true", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let all_list: Vec<Value> = serde_json::from_str(&body).unwrap();
+    assert_eq!(all_list.len(), 2);
+    assert!(
+        all_list
+            .iter()
+            .any(|w| w["id"] == ws_a && w["status"] == "archived")
+    );
+    assert!(
+        all_list
+            .iter()
+            .any(|w| w["id"] == ws_b && w["status"] == "active")
+    );
+
+    // GET /workstreams/{id} still returns archived workstream
+    let (status, body) = app
+        .request("GET", &format!("/workstreams/{ws_a}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let fetched: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(fetched["status"], "archived");
+}
+
+#[tokio::test]
 async fn list_models_and_forward_model_and_effort_on_start_turn() {
     let app = TestApp::new();
 

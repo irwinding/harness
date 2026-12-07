@@ -1,12 +1,13 @@
 use super::model::{
-    ApprovalDecision, CreateWorkstreamRequest, CreateWorkstreamResponse, ResolveApprovalRequest,
-    ResolveApprovalResponse, Workstream, WorkstreamError, WorkstreamName,
+    ApprovalDecision, CreateWorkstreamRequest, CreateWorkstreamResponse, ListWorkstreamsQuery,
+    ResolveApprovalRequest, ResolveApprovalResponse, UpdateWorkstreamRequest, Workstream,
+    WorkstreamError, WorkstreamName, WorkstreamUpdate,
 };
 use super::service;
 use crate::state::AppState;
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::sse::{Event, KeepAlive, Sse},
 };
@@ -19,6 +20,10 @@ fn map_err(err: WorkstreamError) -> (StatusCode, String) {
         WorkstreamError::InvalidName => (
             StatusCode::BAD_REQUEST,
             "workstream name cannot be empty".to_string(),
+        ),
+        WorkstreamError::EmptyUpdate => (
+            StatusCode::BAD_REQUEST,
+            "at least one of 'name' or 'status' must be provided".to_string(),
         ),
         WorkstreamError::InvalidApprovalDecision => (
             StatusCode::BAD_REQUEST,
@@ -51,9 +56,10 @@ pub async fn create(
 
 pub async fn list(
     State(state): State<AppState>,
+    Query(query): Query<ListWorkstreamsQuery>,
 ) -> Result<Json<Vec<Workstream>>, (StatusCode, String)> {
     let conn = state.db.lock().unwrap();
-    let items = service::list_workstreams(&conn).map_err(map_err)?;
+    let items = service::list_workstreams(&conn, query.include_archived).map_err(map_err)?;
     Ok(Json(items))
 }
 
@@ -64,6 +70,18 @@ pub async fn get_one(
     let conn = state.db.lock().unwrap();
     let item = service::get_workstream(&conn, &id).map_err(map_err)?;
     Ok(Json(item))
+}
+
+pub async fn update(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateWorkstreamRequest>,
+) -> Result<Json<Workstream>, (StatusCode, String)> {
+    let parsed = WorkstreamUpdate::parse(body).map_err(map_err)?;
+    let updated = service::update_workstream(&state.db, state.runtime.as_ref(), &id, parsed)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(updated))
 }
 
 pub async fn events(

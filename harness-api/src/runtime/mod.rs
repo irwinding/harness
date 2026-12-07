@@ -60,5 +60,7 @@ pub trait CodexRuntime: Send + Sync {
 
     fn publish_event(&self, workstream_id: &str, event: WorkstreamEvent);
 
+    async fn shutdown_workstream(&self, workstream_id: &str);
+
     async fn shutdown_all(&self);
 }
