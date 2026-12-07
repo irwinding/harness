@@ -1,13 +1,6 @@
 use axum::{Router, routing::get};
-use harness_api::db;
-use rusqlite::Connection;
+use harness_api::{db, state::AppState, workstreams};
 use std::sync::{Arc, Mutex};
-
-#[derive(Clone)]
-struct AppState {
-    #[allow(dead_code)]
-    db: Arc<Mutex<Connection>>,
-}
 
 async fn health() -> &'static str {
     "ok"
@@ -40,6 +33,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/health", get(health))
+        .merge(workstreams::router())
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
