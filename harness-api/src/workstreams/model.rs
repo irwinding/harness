@@ -1,10 +1,13 @@
 use crate::agents::model::Agent;
+use crate::runtime::ApprovalDecisionKind;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug)]
 pub enum WorkstreamError {
     InvalidName,
+    InvalidApprovalDecision,
     NotFound,
+    ApprovalNotFound,
     Internal(String),
 }
 
@@ -48,9 +51,41 @@ impl WorkstreamName {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApprovalDecision(ApprovalDecisionKind);
+
+impl ApprovalDecision {
+    pub fn parse(raw: &str) -> Result<Self, WorkstreamError> {
+        match raw.trim() {
+            "accept" => Ok(Self(ApprovalDecisionKind::Accept)),
+            "decline" => Ok(Self(ApprovalDecisionKind::Decline)),
+            _ => Err(WorkstreamError::InvalidApprovalDecision),
+        }
+    }
+
+    pub fn kind(self) -> ApprovalDecisionKind {
+        self.0
+    }
+
+    pub fn as_str(self) -> &'static str {
+        self.0.as_str()
+    }
+}
+
 #[derive(Deserialize)]
 pub struct CreateWorkstreamRequest {
     pub name: String,
+}
+
+#[derive(Deserialize)]
+pub struct ResolveApprovalRequest {
+    pub decision: String,
+}
+
+#[derive(Serialize)]
+pub struct ResolveApprovalResponse {
+    pub request_id: String,
+    pub decision: String,
 }
 
 #[derive(Serialize)]
@@ -102,5 +137,25 @@ mod tests {
             Some(WorkstreamStatus::Archived)
         );
         assert_eq!(WorkstreamStatus::parse_str("unknown"), None);
+    }
+
+    #[test]
+    fn approval_decision_validates_allowed_values() {
+        assert_eq!(
+            ApprovalDecision::parse("accept").unwrap().kind(),
+            ApprovalDecisionKind::Accept
+        );
+        assert_eq!(
+            ApprovalDecision::parse(" decline ").unwrap().kind(),
+            ApprovalDecisionKind::Decline
+        );
+        assert!(matches!(
+            ApprovalDecision::parse("cancel"),
+            Err(WorkstreamError::InvalidApprovalDecision)
+        ));
+        assert!(matches!(
+            ApprovalDecision::parse(""),
+            Err(WorkstreamError::InvalidApprovalDecision)
+        ));
     }
 }

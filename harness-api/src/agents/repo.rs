@@ -100,6 +100,17 @@ pub fn find_by_id(conn: &Connection, agent_id: &str) -> rusqlite::Result<Option<
     .optional()
 }
 
+pub fn find_by_thread_id(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<Agent>> {
+    conn.query_row(
+        "SELECT id, workstream_id, parent_agent_id, name, role_name, thread_id, status, created_at, updated_at
+         FROM agents
+         WHERE thread_id = ?1",
+        params![thread_id],
+        row_to_agent,
+    )
+    .optional()
+}
+
 pub fn list_permissions(conn: &Connection, agent_id: &str) -> rusqlite::Result<Vec<String>> {
     let mut stmt = conn.prepare(
         "SELECT rp.permission_name
@@ -111,4 +122,51 @@ pub fn list_permissions(conn: &Connection, agent_id: &str) -> rusqlite::Result<V
 
     let rows = stmt.query_map(params![agent_id], |row| row.get(0))?;
     rows.collect()
+}
+
+pub fn update_thread_id(
+    conn: &Connection,
+    agent_id: &str,
+    thread_id: &str,
+    updated_at: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE agents SET thread_id = ?1, updated_at = ?2 WHERE id = ?3",
+        params![thread_id, updated_at, agent_id],
+    )?;
+    Ok(())
+}
+
+pub fn update_status(
+    conn: &Connection,
+    agent_id: &str,
+    status: AgentStatus,
+    updated_at: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE agents SET status = ?1, updated_at = ?2 WHERE id = ?3",
+        params![status.as_str(), updated_at, agent_id],
+    )?;
+    Ok(())
+}
+
+pub fn mark_running_as_error(
+    conn: &Connection,
+    workstream_id: &str,
+    updated_at: &str,
+) -> rusqlite::Result<Vec<String>> {
+    let mut stmt =
+        conn.prepare("SELECT id FROM agents WHERE workstream_id = ?1 AND status = 'running'")?;
+    let rows = stmt.query_map(params![workstream_id], |row| row.get::<_, String>(0))?;
+    let ids: Vec<String> = rows.collect::<rusqlite::Result<_>>()?;
+
+    if !ids.is_empty() {
+        conn.execute(
+            "UPDATE agents SET status = 'error', updated_at = ?1
+             WHERE workstream_id = ?2 AND status = 'running'",
+            params![updated_at, workstream_id],
+        )?;
+    }
+
+    Ok(ids)
 }

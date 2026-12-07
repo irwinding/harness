@@ -20,4 +20,6 @@ pub fn router() -> Router<AppState> {
             get(routes::list_for_workstream),
         )
         .route("/agents/{id}", get(routes::get_one))
+        .route("/agents/{id}/turns", post(routes::start_turn))
+        .route("/agents/{id}/thread", get(routes::get_thread))
 }

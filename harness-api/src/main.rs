@@ -1,5 +1,10 @@
 use axum::{Router, routing::get};
-use harness_api::{agents, db, state::AppState, workstreams};
+use harness_api::{
+    agents, db,
+    runtime::{CodexRuntime, ProcessCodexRuntime},
+    state::AppState,
+    workstreams,
+};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -28,9 +33,16 @@ async fn main() {
         "Database is not migrated. Run `make db` first."
     );
 
+    let db = Arc::new(Mutex::new(conn));
+    let runtime: Arc<dyn CodexRuntime> = Arc::new(ProcessCodexRuntime::new(
+        db.clone(),
+        "http://127.0.0.1:3000".to_string(),
+    ));
+
     let state = AppState {
-        db: Arc::new(Mutex::new(conn)),
+        db,
         workspaces_dir: PathBuf::from("workspaces"),
+        runtime: runtime.clone(),
     };
 
     let app = Router::new()
@@ -51,5 +63,6 @@ async fn main() {
         .expect("Server error");
 
     // 3. Shutdown
+    runtime.shutdown_all().await;
     println!("Clean shutdown complete.");
 }

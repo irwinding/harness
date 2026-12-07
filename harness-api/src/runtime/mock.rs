@@ -1,0 +1,274 @@
+use super::CodexRuntime;
+use super::types::{
+    ApprovalDecisionKind, ApprovalKind, RuntimeError, ThreadHistory, ThreadItemView,
+    ThreadStartConfig, ThreadTurn, WorkstreamEvent,
+};
+use async_trait::async_trait;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::sync::broadcast;
+
+const EVENT_CHANNEL_CAPACITY: usize = 256;
+
+pub struct MockApprovalRequest<'a> {
+    pub workstream_id: &'a str,
+    pub agent_id: &'a str,
+    pub thread_id: &'a str,
+    pub request_id: &'a str,
+    pub kind: ApprovalKind,
+    pub title: &'a str,
+    pub detail: &'a str,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecordedThreadStart {
+    pub workstream_id: String,
+    pub agent_id: String,
+    pub thread_id: String,
+    pub config: ThreadStartConfig,
+}
+
+#[derive(Default)]
+struct MockState {
+    threads: HashMap<String, Vec<ThreadTurn>>,
+    loaded_threads: HashSet<String>,
+    pending_approvals: HashMap<(String, String), ApprovalKind>,
+    resolved_approvals: Vec<(String, String, ApprovalDecisionKind)>,
+    started_threads: Vec<RecordedThreadStart>,
+    resumed_threads: Vec<String>,
+    channels: HashMap<String, broadcast::Sender<WorkstreamEvent>>,
+}
+
+/// Deterministic offline CodexRuntime for fast unit and integration tests.
+pub struct MockCodexRuntime {
+    state: Mutex<MockState>,
+    seq: AtomicU64,
+}
+
+impl MockCodexRuntime {
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(MockState::default()),
+            seq: AtomicU64::new(1),
+        }
+    }
+
+    fn next_seq(&self) -> u64 {
+        self.seq.fetch_add(1, Ordering::SeqCst)
+    }
+
+    fn channel_for(
+        state: &mut MockState,
+        workstream_id: &str,
+    ) -> broadcast::Sender<WorkstreamEvent> {
+        state
+            .channels
+            .entry(workstream_id.to_string())
+            .or_insert_with(|| broadcast::channel(EVENT_CHANNEL_CAPACITY).0)
+            .clone()
+    }
+
+    /// Simulate unloading threads (e.g., server restart) to test lazy `thread/resume`.
+    pub fn unload_all_threads(&self) {
+        self.state.lock().unwrap().loaded_threads.clear();
+    }
+
+    /// Register a pending approval and broadcast `approval.requested`.
+    pub fn push_pending_approval(&self, req: MockApprovalRequest<'_>) {
+        let tx = {
+            let mut state = self.state.lock().unwrap();
+            state.pending_approvals.insert(
+                (req.workstream_id.to_string(), req.request_id.to_string()),
+                req.kind,
+            );
+            Self::channel_for(&mut state, req.workstream_id)
+        };
+
+        let _ = tx.send(WorkstreamEvent::ApprovalRequested {
+            workstream_id: req.workstream_id.to_string(),
+            agent_id: req.agent_id.to_string(),
+            thread_id: req.thread_id.to_string(),
+            request_id: req.request_id.to_string(),
+            kind: req.kind,
+            title: req.title.to_string(),
+            detail: req.detail.to_string(),
+        });
+    }
+
+    pub fn recorded_thread_starts(&self) -> Vec<RecordedThreadStart> {
+        self.state.lock().unwrap().started_threads.clone()
+    }
+
+    pub fn resumed_threads(&self) -> Vec<String> {
+        self.state.lock().unwrap().resumed_threads.clone()
+    }
+
+    pub fn resolved_approvals(&self) -> Vec<(String, String, ApprovalDecisionKind)> {
+        self.state.lock().unwrap().resolved_approvals.clone()
+    }
+}
+
+impl Default for MockCodexRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl CodexRuntime for MockCodexRuntime {
+    async fn start_thread(
+        &self,
+        workstream_id: &str,
+        agent_id: &str,
+        config: ThreadStartConfig,
+    ) -> Result<String, RuntimeError> {
+        let thread_id = format!("thr_mock_{}", self.next_seq());
+        let mut state = self.state.lock().unwrap();
+        state.threads.insert(thread_id.clone(), Vec::new());
+        state.loaded_threads.insert(thread_id.clone());
+        state.started_threads.push(RecordedThreadStart {
+            workstream_id: workstream_id.to_string(),
+            agent_id: agent_id.to_string(),
+            thread_id: thread_id.clone(),
+            config,
+        });
+        Ok(thread_id)
+    }
+
+    async fn resume_thread(
+        &self,
+        _workstream_id: &str,
+        _agent_id: &str,
+        thread_id: &str,
+        _config: ThreadStartConfig,
+    ) -> Result<String, RuntimeError> {
+        let mut state = self.state.lock().unwrap();
+        state.loaded_threads.insert(thread_id.to_string());
+        state.resumed_threads.push(thread_id.to_string());
+        Ok(thread_id.to_string())
+    }
+
+    async fn read_thread(
+        &self,
+        _workstream_id: &str,
+        agent_id: &str,
+        thread_id: &str,
+    ) -> Result<ThreadHistory, RuntimeError> {
+        let state = self.state.lock().unwrap();
+        let turns = state.threads.get(thread_id).cloned().unwrap_or_default();
+        Ok(ThreadHistory {
+            agent_id: agent_id.to_string(),
+            thread_id: Some(thread_id.to_string()),
+            turns,
+        })
+    }
+
+    async fn start_turn(
+        &self,
+        workstream_id: &str,
+        agent_id: &str,
+        thread_id: &str,
+        prompt: &str,
+    ) -> Result<String, RuntimeError> {
+        let turn_id = format!("turn_mock_{}", self.next_seq());
+        let user_item_id = format!("item_user_{}", self.next_seq());
+        let agent_item_id = format!("item_agent_{}", self.next_seq());
+
+        let tx = {
+            let mut state = self.state.lock().unwrap();
+            if !state.loaded_threads.contains(thread_id) {
+                return Err(RuntimeError::ThreadNotLoaded);
+            }
+
+            let reply = format!("Mock reply to: {prompt}");
+            let turn = ThreadTurn {
+                id: turn_id.clone(),
+                status: "completed".to_string(),
+                items: vec![
+                    ThreadItemView {
+                        id: user_item_id.clone(),
+                        kind: "user_message".to_string(),
+                        text: Some(prompt.to_string()),
+                        command: None,
+                        status: None,
+                        output: None,
+                    },
+                    ThreadItemView {
+                        id: agent_item_id.clone(),
+                        kind: "agent_message".to_string(),
+                        text: Some(reply.clone()),
+                        command: None,
+                        status: None,
+                        output: None,
+                    },
+                ],
+            };
+            state
+                .threads
+                .entry(thread_id.to_string())
+                .or_default()
+                .push(turn);
+            Self::channel_for(&mut state, workstream_id)
+        };
+
+        let _ = tx.send(WorkstreamEvent::TurnStarted {
+            workstream_id: workstream_id.to_string(),
+            agent_id: agent_id.to_string(),
+            thread_id: thread_id.to_string(),
+            turn_id: turn_id.clone(),
+        });
+        let _ = tx.send(WorkstreamEvent::MessageDelta {
+            workstream_id: workstream_id.to_string(),
+            agent_id: agent_id.to_string(),
+            thread_id: thread_id.to_string(),
+            item_id: agent_item_id,
+            delta: format!("Mock reply to: {prompt}"),
+        });
+
+        Ok(turn_id)
+    }
+
+    async fn resolve_approval(
+        &self,
+        workstream_id: &str,
+        request_id: &str,
+        decision: ApprovalDecisionKind,
+    ) -> Result<(), RuntimeError> {
+        let tx = {
+            let mut state = self.state.lock().unwrap();
+            let key = (workstream_id.to_string(), request_id.to_string());
+            if state.pending_approvals.remove(&key).is_none() {
+                return Err(RuntimeError::ApprovalNotFound);
+            }
+            state.resolved_approvals.push((
+                workstream_id.to_string(),
+                request_id.to_string(),
+                decision,
+            ));
+            Self::channel_for(&mut state, workstream_id)
+        };
+
+        let _ = tx.send(WorkstreamEvent::ApprovalResolved {
+            workstream_id: workstream_id.to_string(),
+            request_id: request_id.to_string(),
+            decision,
+        });
+
+        Ok(())
+    }
+
+    fn subscribe(&self, workstream_id: &str) -> broadcast::Receiver<WorkstreamEvent> {
+        let mut state = self.state.lock().unwrap();
+        Self::channel_for(&mut state, workstream_id).subscribe()
+    }
+
+    fn publish_event(&self, workstream_id: &str, event: WorkstreamEvent) {
+        let mut state = self.state.lock().unwrap();
+        let _ = Self::channel_for(&mut state, workstream_id).send(event);
+    }
+
+    async fn shutdown_all(&self) {
+        self.state.lock().unwrap().loaded_threads.clear();
+    }
+}
