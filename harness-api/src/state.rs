@@ -1,3 +1,4 @@
+use crate::runtime::CodexRuntime;
 use rusqlite::Connection;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -6,4 +7,5 @@ use std::sync::{Arc, Mutex};
 pub struct AppState {
     pub db: Arc<Mutex<Connection>>,
     pub workspaces_dir: PathBuf,
+    pub runtime: Arc<dyn CodexRuntime>,
 }

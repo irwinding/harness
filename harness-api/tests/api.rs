@@ -1,9 +1,17 @@
 use axum::{
     Router,
     body::Body,
-    http::{Request, StatusCode},
+    http::{Request, StatusCode, header},
 };
-use harness_api::{agents, db, shared, state::AppState, workstreams};
+use harness_api::{
+    agents, db,
+    runtime::{
+        ApprovalDecisionKind, ApprovalKind, MockApprovalRequest, MockCodexRuntime, SandboxMode,
+    },
+    shared,
+    state::AppState,
+    workstreams,
+};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -13,6 +21,7 @@ use tower::ServiceExt;
 struct TestApp {
     router: Router,
     state: AppState,
+    mock_runtime: Arc<MockCodexRuntime>,
     temp_dir: PathBuf,
 }
 
@@ -24,9 +33,11 @@ impl TestApp {
         let temp_dir = std::env::temp_dir().join(format!("harness-api-test-{}", shared::new_id()));
         std::fs::create_dir_all(&temp_dir).expect("create temp workspaces dir");
 
+        let mock_runtime = Arc::new(MockCodexRuntime::new());
         let state = AppState {
             db: Arc::new(Mutex::new(conn)),
             workspaces_dir: temp_dir.clone(),
+            runtime: mock_runtime.clone(),
         };
 
         let router = Router::new()
@@ -37,6 +48,7 @@ impl TestApp {
         Self {
             router,
             state,
+            mock_runtime,
             temp_dir,
         }
     }
@@ -95,6 +107,14 @@ async fn create_list_and_get_workstream() {
     assert_eq!(created["orchestrator"]["workstream_id"], ws_id);
     assert_eq!(created["orchestrator"]["role_name"], "orchestrator");
     assert_eq!(created["orchestrator"]["status"], "idle");
+    assert!(created["orchestrator"]["thread_id"].as_str().is_some());
+
+    // Orchestrator thread was started with workspace-write sandbox derived from DB RBAC
+    let starts = app.mock_runtime.recorded_thread_starts();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].config.sandbox, SandboxMode::WorkspaceWrite);
+    assert_eq!(starts[0].config.approval_policy, "on-request");
+    assert!(starts[0].config.developer_instructions.is_some());
 
     let (status, list_body) = app.request("GET", "/workstreams", None).await;
     assert_eq!(status, StatusCode::OK);
@@ -145,6 +165,16 @@ async fn spawn_worker_and_resolve_rbac_permissions() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    // Blank optional prompt -> 400
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/workstreams/{ws_id}/workers"),
+            Some(json!({ "name": "Inspect logs", "prompt": "   " })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
     // Missing workstream -> 404
     let (status, _) = app
         .request(
@@ -155,7 +185,7 @@ async fn spawn_worker_and_resolve_rbac_permissions() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Valid worker spawn -> 201
+    // Valid worker spawn without prompt -> 201 (idle, thread_id populated, read-only sandbox)
     let (status, worker_body) = app
         .request(
             "POST",
@@ -169,14 +199,33 @@ async fn spawn_worker_and_resolve_rbac_permissions() {
     assert_eq!(worker["parent_agent_id"], orch_id);
     assert_eq!(worker["role_name"], "worker");
     assert_eq!(worker["status"], "idle");
+    assert!(worker["thread_id"].as_str().is_some());
 
-    // List agents in workstream -> orchestrator + worker
+    // Valid worker spawn with prompt -> 201 (running)
+    let (status, prompted_body) = app
+        .request(
+            "POST",
+            &format!("/workstreams/{ws_id}/workers"),
+            Some(json!({ "name": "Read Cargo.toml", "prompt": "List dependencies" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let prompted: Value = serde_json::from_str(&prompted_body).unwrap();
+    assert_eq!(prompted["status"], "running");
+
+    // Verify workers got read-only sandbox from DB RBAC
+    let starts = app.mock_runtime.recorded_thread_starts();
+    assert_eq!(starts.len(), 3);
+    assert_eq!(starts[1].config.sandbox, SandboxMode::ReadOnly);
+    assert_eq!(starts[2].config.sandbox, SandboxMode::ReadOnly);
+
+    // List agents in workstream -> orchestrator + 2 workers
     let (status, agents_body) = app
         .request("GET", &format!("/workstreams/{ws_id}/agents"), None)
         .await;
     assert_eq!(status, StatusCode::OK);
     let agents_list: Value = serde_json::from_str(&agents_body).unwrap();
-    assert_eq!(agents_list.as_array().unwrap().len(), 2);
+    assert_eq!(agents_list.as_array().unwrap().len(), 3);
 
     // Orchestrator permissions from DB RBAC
     let (status, orch_detail_body) = app
@@ -230,4 +279,218 @@ async fn spawn_worker_returns_403_when_rbac_permission_revoked() {
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn agent_turns_conflict_lazy_resume_and_thread_history() {
+    let app = TestApp::new();
+
+    let (_, ws_body) = app
+        .request("POST", "/workstreams", Some(json!({ "name": "Turn test" })))
+        .await;
+    let created: Value = serde_json::from_str(&ws_body).unwrap();
+    let orch_id = created["orchestrator"]["id"].as_str().unwrap();
+    let orch_thread_id = created["orchestrator"]["thread_id"].as_str().unwrap();
+
+    // Blank prompt -> 400
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/agents/{orch_id}/turns"),
+            Some(json!({ "prompt": "   " })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Missing agent -> 404
+    let (status, _) = app
+        .request(
+            "POST",
+            "/agents/missing-agent/turns",
+            Some(json!({ "prompt": "Hello" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Simulate runtime restart so thread must be lazily resumed
+    app.mock_runtime.unload_all_threads();
+
+    // Valid turn -> 202 Accepted
+    let (status, turn_body) = app
+        .request(
+            "POST",
+            &format!("/agents/{orch_id}/turns"),
+            Some(json!({ "prompt": "Inspect Cargo.toml" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let turn_resp: Value = serde_json::from_str(&turn_body).unwrap();
+    assert_eq!(turn_resp["agent_id"], orch_id);
+    assert_eq!(turn_resp["thread_id"], orch_thread_id);
+    assert_eq!(turn_resp["status"], "running");
+    assert!(turn_resp["turn_id"].as_str().is_some());
+
+    // Verify lazy thread/resume occurred
+    assert_eq!(
+        app.mock_runtime.resumed_threads(),
+        vec![orch_thread_id.to_string()]
+    );
+
+    // Second concurrent turn while running -> 409 Conflict
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/agents/{orch_id}/turns"),
+            Some(json!({ "prompt": "Another turn" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // GET /agents/{id}/thread returns normalized turn history
+    let (status, history_body) = app
+        .request("GET", &format!("/agents/{orch_id}/thread"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let history: Value = serde_json::from_str(&history_body).unwrap();
+    assert_eq!(history["agent_id"], orch_id);
+    assert_eq!(history["thread_id"], orch_thread_id);
+    assert_eq!(history["turns"].as_array().unwrap().len(), 1);
+    assert_eq!(history["turns"][0]["items"][0]["kind"], "user_message");
+    assert_eq!(
+        history["turns"][0]["items"][0]["text"],
+        "Inspect Cargo.toml"
+    );
+    assert_eq!(history["turns"][0]["items"][1]["kind"], "agent_message");
+
+    // GET /agents/{id}/thread when thread_id is null returns empty turns
+    {
+        let conn = app.state.db.lock().unwrap();
+        conn.execute(
+            "UPDATE agents SET thread_id = NULL WHERE id = ?1",
+            [orch_id],
+        )
+        .unwrap();
+    }
+    let (status, empty_body) = app
+        .request("GET", &format!("/agents/{orch_id}/thread"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let empty_hist: Value = serde_json::from_str(&empty_body).unwrap();
+    assert_eq!(empty_hist["agent_id"], orch_id);
+    assert!(empty_hist["thread_id"].is_null());
+    assert_eq!(empty_hist["turns"], json!([]));
+}
+
+#[tokio::test]
+async fn approval_resolution_and_sse_streaming() {
+    let app = TestApp::new();
+
+    let (_, ws_body) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({ "name": "Approval SSE" })),
+        )
+        .await;
+    let created: Value = serde_json::from_str(&ws_body).unwrap();
+    let ws_id = created["workstream"]["id"].as_str().unwrap();
+    let orch_id = created["orchestrator"]["id"].as_str().unwrap();
+    let orch_thread_id = created["orchestrator"]["thread_id"].as_str().unwrap();
+
+    // Missing workstream on SSE -> 404
+    let (status, _) = app
+        .request("GET", "/workstreams/missing/events", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Open SSE stream
+    let sse_resp = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/workstreams/{ws_id}/events"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sse_resp.status(), StatusCode::OK);
+    let content_type = sse_resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(content_type.starts_with("text/event-stream"));
+
+    // Invalid decision -> 400
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/workstreams/{ws_id}/approvals/42"),
+            Some(json!({ "decision": "maybe" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Missing pending approval -> 404
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/workstreams/{ws_id}/approvals/42"),
+            Some(json!({ "decision": "accept" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Push a pending approval and resolve it
+    app.mock_runtime.push_pending_approval(MockApprovalRequest {
+        workstream_id: ws_id,
+        agent_id: orch_id,
+        thread_id: orch_thread_id,
+        request_id: "42",
+        kind: ApprovalKind::Command,
+        title: "cargo test",
+        detail: "Run test suite",
+    });
+
+    let (status, resolve_body) = app
+        .request(
+            "POST",
+            &format!("/workstreams/{ws_id}/approvals/42"),
+            Some(json!({ "decision": "accept" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let resolved: Value = serde_json::from_str(&resolve_body).unwrap();
+    assert_eq!(resolved["request_id"], "42");
+    assert_eq!(resolved["decision"], "accept");
+    assert_eq!(
+        app.mock_runtime.resolved_approvals(),
+        vec![(
+            ws_id.to_string(),
+            "42".to_string(),
+            ApprovalDecisionKind::Accept
+        )]
+    );
+
+    // Read the first two SSE frames from the stream (approval.requested + approval.resolved)
+    let mut body = sse_resp.into_body();
+    let mut collected = String::new();
+    while !collected.contains("approval.resolved") {
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame())
+            .await
+            .expect("timed out waiting for SSE frame")
+            .expect("stream ended early")
+            .expect("frame error");
+        if let Ok(data) = frame.into_data() {
+            collected.push_str(&String::from_utf8_lossy(&data));
+        }
+    }
+
+    assert!(collected.contains("event: approval.requested"));
+    assert!(collected.contains("\"request_id\":\"42\""));
+    assert!(collected.contains("event: approval.resolved"));
+    assert!(collected.contains("\"decision\":\"accept\""));
 }

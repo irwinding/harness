@@ -1,5 +1,6 @@
 use super::model::{
-    CreateWorkstreamRequest, CreateWorkstreamResponse, Workstream, WorkstreamError, WorkstreamName,
+    ApprovalDecision, CreateWorkstreamRequest, CreateWorkstreamResponse, ResolveApprovalRequest,
+    ResolveApprovalResponse, Workstream, WorkstreamError, WorkstreamName,
 };
 use super::service;
 use crate::state::AppState;
@@ -7,7 +8,11 @@ use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
+    response::sse::{Event, KeepAlive, Sse},
 };
+use std::convert::Infallible;
+use tokio_stream::StreamExt;
+use tokio_stream::wrappers::BroadcastStream;
 
 fn map_err(err: WorkstreamError) -> (StatusCode, String) {
     match err {
@@ -15,7 +20,15 @@ fn map_err(err: WorkstreamError) -> (StatusCode, String) {
             StatusCode::BAD_REQUEST,
             "workstream name cannot be empty".to_string(),
         ),
+        WorkstreamError::InvalidApprovalDecision => (
+            StatusCode::BAD_REQUEST,
+            "decision must be 'accept' or 'decline'".to_string(),
+        ),
         WorkstreamError::NotFound => (StatusCode::NOT_FOUND, "workstream not found".to_string()),
+        WorkstreamError::ApprovalNotFound => (
+            StatusCode::NOT_FOUND,
+            "pending approval not found".to_string(),
+        ),
         WorkstreamError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
     }
 }
@@ -25,9 +38,14 @@ pub async fn create(
     Json(body): Json<CreateWorkstreamRequest>,
 ) -> Result<(StatusCode, Json<CreateWorkstreamResponse>), (StatusCode, String)> {
     let name = WorkstreamName::parse(body.name).map_err(map_err)?;
-    let mut conn = state.db.lock().unwrap();
-    let created =
-        service::create_workstream(&mut conn, &state.workspaces_dir, name).map_err(map_err)?;
+    let created = service::create_workstream_with_runtime(
+        &state.db,
+        state.runtime.as_ref(),
+        &state.workspaces_dir,
+        name,
+    )
+    .await
+    .map_err(map_err)?;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -46,4 +64,43 @@ pub async fn get_one(
     let conn = state.db.lock().unwrap();
     let item = service::get_workstream(&conn, &id).map_err(map_err)?;
     Ok(Json(item))
+}
+
+pub async fn events(
+    State(state): State<AppState>,
+    Path(workstream_id): Path<String>,
+) -> Result<Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>>, (StatusCode, String)>
+{
+    {
+        let conn = state.db.lock().unwrap();
+        service::get_workstream(&conn, &workstream_id).map_err(map_err)?;
+    }
+
+    let rx = state.runtime.subscribe(&workstream_id);
+    let stream = BroadcastStream::new(rx).filter_map(|item| match item {
+        Ok(ev) => Some(Ok(Event::default()
+            .event(ev.event_name())
+            .data(ev.to_json_data()))),
+        Err(_) => None,
+    });
+
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
+pub async fn resolve_approval(
+    State(state): State<AppState>,
+    Path((workstream_id, request_id)): Path<(String, String)>,
+    Json(body): Json<ResolveApprovalRequest>,
+) -> Result<Json<ResolveApprovalResponse>, (StatusCode, String)> {
+    let decision = ApprovalDecision::parse(&body.decision).map_err(map_err)?;
+    let resolved = service::resolve_approval(
+        &state.db,
+        state.runtime.as_ref(),
+        &workstream_id,
+        &request_id,
+        decision,
+    )
+    .await
+    .map_err(map_err)?;
+    Ok(Json(resolved))
 }

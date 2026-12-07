@@ -1,12 +1,27 @@
 use super::model::{
-    CreateWorkstreamResponse, Workstream, WorkstreamError, WorkstreamName, WorkstreamStatus,
+    ApprovalDecision, CreateWorkstreamResponse, ResolveApprovalResponse, Workstream,
+    WorkstreamError, WorkstreamName, WorkstreamStatus,
 };
 use super::repo;
-use crate::agents::model::{Agent, AgentStatus};
+use crate::agents::{
+    model::{Agent, AgentStatus},
+    repo as agents_repo,
+};
+use crate::runtime::{CodexRuntime, RuntimeError, ThreadStartConfig};
 use crate::shared;
 use rusqlite::Connection;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+pub fn orchestrator_developer_instructions(workstream_id: &str) -> String {
+    format!(
+        "You are the orchestrator agent for workstream {workstream_id}. \
+         You have read/write access to this workstream's isolated workspace. \
+         When parallel read-only inspection or research helps, call the `spawn_worker` MCP tool \
+         with a short worker `name` and focused `prompt`."
+    )
+}
 
 pub fn create_workstream(
     conn: &mut Connection,
@@ -52,6 +67,48 @@ pub fn create_workstream(
     })
 }
 
+pub async fn create_workstream_with_runtime(
+    db: &Arc<Mutex<Connection>>,
+    runtime: &dyn CodexRuntime,
+    workspaces_dir: &Path,
+    name: WorkstreamName,
+) -> Result<CreateWorkstreamResponse, WorkstreamError> {
+    let (mut created, permissions) = {
+        let mut conn = db.lock().unwrap();
+        let created = create_workstream(&mut conn, workspaces_dir, name)?;
+        let permissions = agents_repo::list_permissions(&conn, &created.orchestrator.id)
+            .map_err(|e| WorkstreamError::Internal(e.to_string()))?;
+        (created, permissions)
+    };
+
+    let cwd = fs::canonicalize(&created.workstream.workspace_path)
+        .unwrap_or_else(|_| PathBuf::from(&created.workstream.workspace_path))
+        .to_string_lossy()
+        .into_owned();
+
+    let config = ThreadStartConfig::for_agent(
+        cwd,
+        &permissions,
+        Some(orchestrator_developer_instructions(&created.workstream.id)),
+    );
+
+    let thread_id = runtime
+        .start_thread(&created.workstream.id, &created.orchestrator.id, config)
+        .await
+        .map_err(|e| WorkstreamError::Internal(e.to_string()))?;
+
+    let now = shared::now_utc();
+    {
+        let conn = db.lock().unwrap();
+        agents_repo::update_thread_id(&conn, &created.orchestrator.id, &thread_id, &now)
+            .map_err(|e| WorkstreamError::Internal(e.to_string()))?;
+    }
+
+    created.orchestrator.thread_id = Some(thread_id);
+    created.orchestrator.updated_at = now;
+    Ok(created)
+}
+
 pub fn list_workstreams(conn: &Connection) -> Result<Vec<Workstream>, WorkstreamError> {
     repo::list_all(conn).map_err(|e| WorkstreamError::Internal(e.to_string()))
 }
@@ -60,4 +117,30 @@ pub fn get_workstream(conn: &Connection, id: &str) -> Result<Workstream, Workstr
     repo::find_by_id(conn, id)
         .map_err(|e| WorkstreamError::Internal(e.to_string()))?
         .ok_or(WorkstreamError::NotFound)
+}
+
+pub async fn resolve_approval(
+    db: &Arc<Mutex<Connection>>,
+    runtime: &dyn CodexRuntime,
+    workstream_id: &str,
+    request_id: &str,
+    decision: ApprovalDecision,
+) -> Result<ResolveApprovalResponse, WorkstreamError> {
+    {
+        let conn = db.lock().unwrap();
+        get_workstream(&conn, workstream_id)?;
+    }
+
+    runtime
+        .resolve_approval(workstream_id, request_id, decision.kind())
+        .await
+        .map_err(|err| match err {
+            RuntimeError::ApprovalNotFound => WorkstreamError::ApprovalNotFound,
+            other => WorkstreamError::Internal(other.to_string()),
+        })?;
+
+    Ok(ResolveApprovalResponse {
+        request_id: request_id.to_string(),
+        decision: decision.as_str().to_string(),
+    })
 }

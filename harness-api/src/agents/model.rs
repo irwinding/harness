@@ -3,9 +3,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug)]
 pub enum AgentError {
     InvalidName,
+    InvalidPrompt,
     WorkstreamNotFound,
     AgentNotFound,
     Forbidden,
+    Conflict,
     Internal(String),
 }
 
@@ -55,12 +57,42 @@ impl AgentName {
     }
 }
 
+pub struct PromptText(String);
+
+impl PromptText {
+    pub fn parse(raw: String) -> Result<Self, AgentError> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(AgentError::InvalidPrompt);
+        }
+        Ok(Self(trimmed.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Deserialize)]
 pub struct CreateWorkerRequest {
     pub name: String,
+    pub prompt: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct StartTurnRequest {
+    pub prompt: String,
 }
 
 #[derive(Serialize)]
+pub struct StartTurnResponse {
+    pub agent_id: String,
+    pub thread_id: String,
+    pub turn_id: String,
+    pub status: AgentStatus,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct Agent {
     pub id: String,
     pub workstream_id: String,
@@ -98,6 +130,21 @@ mod tests {
         assert!(matches!(
             AgentName::parse("   ".to_string()),
             Err(AgentError::InvalidName)
+        ));
+    }
+
+    #[test]
+    fn prompt_text_trims_valid_and_rejects_blank() {
+        let prompt = PromptText::parse("  Summarize Cargo.toml \n".to_string()).unwrap();
+        assert_eq!(prompt.as_str(), "Summarize Cargo.toml");
+
+        assert!(matches!(
+            PromptText::parse("".to_string()),
+            Err(AgentError::InvalidPrompt)
+        ));
+        assert!(matches!(
+            PromptText::parse("  \t\n ".to_string()),
+            Err(AgentError::InvalidPrompt)
         ));
     }
 
