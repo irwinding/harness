@@ -1,7 +1,8 @@
 use super::model::{
-    CreateWorkstreamResponse, OrchestratorSummary, Workstream, WorkstreamError, WorkstreamName,
+    CreateWorkstreamResponse, Workstream, WorkstreamError, WorkstreamName, WorkstreamStatus,
 };
 use super::repo;
+use crate::agents::model::{Agent, AgentStatus};
 use crate::shared;
 use rusqlite::Connection;
 use std::fs;
@@ -21,17 +22,21 @@ pub fn create_workstream(
         id: ws_id.clone(),
         name: name.into_inner(),
         workspace_path: workspace_path.clone(),
-        status: "active".to_string(),
+        status: WorkstreamStatus::Active,
         created_at: now.clone(),
-        updated_at: now,
+        updated_at: now.clone(),
     };
 
-    let orchestrator = OrchestratorSummary {
+    let orchestrator = Agent {
         id: orch_id,
         workstream_id: ws_id,
+        parent_agent_id: None,
         name: "orchestrator".to_string(),
         role_name: "orchestrator".to_string(),
-        status: "idle".to_string(),
+        thread_id: None,
+        status: AgentStatus::Idle,
+        created_at: now.clone(),
+        updated_at: now,
     };
 
     if let Err(e) = repo::insert_with_orchestrator(conn, &workstream, &orchestrator) {

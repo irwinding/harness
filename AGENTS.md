@@ -25,3 +25,4 @@ Read only the `.agents/` guide(s) that match the current task.
 | SQLite schema, migrations, IDs, or timestamps | `.agents/database.md` |
 | Commit messages or git hooks | `.agents/git.md` |
 | Working on the `workstreams` feature | `.agents/features/workstreams.md` |
+| Working on the `agents` feature | `.agents/features/agents.md` |

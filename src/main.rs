@@ -1,5 +1,5 @@
 use axum::{Router, routing::get};
-use harness_api::{db, state::AppState, workstreams};
+use harness_api::{agents, db, state::AppState, workstreams};
 use std::sync::{Arc, Mutex};
 
 async fn health() -> &'static str {
@@ -34,6 +34,7 @@ async fn main() {
     let app = Router::new()
         .route("/health", get(health))
         .merge(workstreams::router())
+        .merge(agents::router())
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
