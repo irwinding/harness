@@ -1,4 +1,4 @@
-.PHONY: db db-status db-reset run
+.PHONY: db db-status db-reset run setup-hooks
 
 db:
 	cargo run --bin migrate
@@ -13,3 +13,6 @@ db-reset:
 
 run:
 	cargo run --bin harness-api
+
+setup-hooks:
+	git config core.hooksPath .githooks
