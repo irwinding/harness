@@ -1,0 +1,59 @@
+import { queryOptions } from "@tanstack/react-query";
+
+import { apiFetch } from "@/lib/api";
+
+export type WorkstreamStatus = "active" | "archived";
+
+export interface Workstream {
+  id: string;
+  name: string;
+  workspace_path: string;
+  status: WorkstreamStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AgentStatus = "idle" | "running" | "done" | "error";
+
+export interface Agent {
+  id: string;
+  workstream_id: string;
+  parent_agent_id: string | null;
+  name: string;
+  role_name: string;
+  thread_id: string | null;
+  status: AgentStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateWorkstreamRequest {
+  name: string;
+}
+
+export interface CreateWorkstreamResponse {
+  workstream: Workstream;
+  orchestrator: Agent;
+}
+
+export const workstreamsQueryKey = ["workstreams"] as const;
+
+export function listWorkstreams(): Promise<Workstream[]> {
+  return apiFetch<Workstream[]>("/workstreams");
+}
+
+export function createWorkstream(
+  input: CreateWorkstreamRequest
+): Promise<CreateWorkstreamResponse> {
+  return apiFetch<CreateWorkstreamResponse>("/workstreams", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function workstreamsQueryOptions() {
+  return queryOptions({
+    queryKey: workstreamsQueryKey,
+    queryFn: listWorkstreams,
+  });
+}
