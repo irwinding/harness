@@ -1,10 +1,10 @@
-use axum::{routing::get, Router};
+use axum::{Router, routing::get};
 use harness_api::db;
 use rusqlite::Connection;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
-struct AppState{
+struct AppState {
     #[allow(dead_code)]
     db: Arc<Mutex<Connection>>,
 }
@@ -21,7 +21,7 @@ async fn shutdown_signal() {
 }
 
 #[tokio::main]
-fn main() {
+async fn main() {
     // 1. Startup
     std::fs::create_dir_all("workspaces").expect("Could not create workspaces dir");
 
@@ -29,7 +29,10 @@ fn main() {
     let version: usize = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .expect("Could not read user_version");
-    assert!(version > 0, "Database is not migrated. Run `make_db` first.");
+    assert!(
+        version > 0,
+        "Database is not migrated. Run `make db` first."
+    );
 
     let state = AppState {
         db: Arc::new(Mutex::new(conn)),
@@ -45,11 +48,11 @@ fn main() {
     println!("Listening on http://127.0.0.1:3000 (DB schema v{version})");
 
     // 2. Serving
-    axum::serve(listenser, app)
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("Server error");
-    
+
     // 3. Shutdown
     println!("Clean shutdown complete.");
 }
