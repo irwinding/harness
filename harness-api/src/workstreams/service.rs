@@ -1,6 +1,6 @@
 use super::model::{
     ApprovalDecision, CreateWorkstreamResponse, ResolveApprovalResponse, Workstream,
-    WorkstreamError, WorkstreamName, WorkstreamStatus,
+    WorkstreamError, WorkstreamName, WorkstreamStatus, WorkstreamUpdate,
 };
 use super::repo;
 use crate::agents::{
@@ -109,14 +109,41 @@ pub async fn create_workstream_with_runtime(
     Ok(created)
 }
 
-pub fn list_workstreams(conn: &Connection) -> Result<Vec<Workstream>, WorkstreamError> {
-    repo::list_all(conn).map_err(|e| WorkstreamError::Internal(e.to_string()))
+pub fn list_workstreams(
+    conn: &Connection,
+    include_archived: bool,
+) -> Result<Vec<Workstream>, WorkstreamError> {
+    repo::list_all(conn, include_archived).map_err(|e| WorkstreamError::Internal(e.to_string()))
 }
 
 pub fn get_workstream(conn: &Connection, id: &str) -> Result<Workstream, WorkstreamError> {
     repo::find_by_id(conn, id)
         .map_err(|e| WorkstreamError::Internal(e.to_string()))?
         .ok_or(WorkstreamError::NotFound)
+}
+
+pub async fn update_workstream(
+    db: &Arc<Mutex<Connection>>,
+    runtime: &dyn CodexRuntime,
+    id: &str,
+    update: WorkstreamUpdate,
+) -> Result<Workstream, WorkstreamError> {
+    let now = shared::now_utc();
+    let name = update.name.map(WorkstreamName::into_inner);
+    let should_shutdown = update.status == Some(WorkstreamStatus::Archived);
+
+    let updated = {
+        let conn = db.lock().unwrap();
+        repo::update(&conn, id, name.as_deref(), update.status, &now)
+            .map_err(|e| WorkstreamError::Internal(e.to_string()))?
+            .ok_or(WorkstreamError::NotFound)?
+    };
+
+    if should_shutdown {
+        runtime.shutdown_workstream(id).await;
+    }
+
+    Ok(updated)
 }
 
 pub async fn resolve_approval(
