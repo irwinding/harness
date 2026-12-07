@@ -12,7 +12,10 @@ use axum::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/workstreams", post(routes::create).get(routes::list))
-        .route("/workstreams/{id}", get(routes::get_one))
+        .route(
+            "/workstreams/{id}",
+            get(routes::get_one).patch(routes::update),
+        )
         .route("/workstreams/{workstream_id}/events", get(routes::events))
         .route(
             "/workstreams/{workstream_id}/approvals/{request_id}",

@@ -1,24 +1,110 @@
 import * as React from "react";
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertCircle, Plus, RefreshCw, Settings } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { AlertCircle, Check, Plus, RefreshCw, Settings } from "lucide-react";
 
 import { SettingsDialog } from "@/components/settings-dialog";
-import { workstreamsQueryOptions } from "@/features/workstreams/api";
+import { workstreamAgentsQueryOptions } from "@/features/agents/api";
+import {
+  type Workstream,
+  updateWorkstream,
+  workstreamsQueryKey,
+  workstreamsQueryOptions,
+} from "@/features/workstreams/api";
 import { CreateWorkstreamDialog } from "@/features/workstreams/create-workstream-dialog";
+import { RenameWorkstreamDialog } from "@/features/workstreams/rename-workstream-dialog";
+import { WorkstreamContextMenu } from "@/features/workstreams/workstream-context-menu";
+import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 interface AppShellProps {
   children: React.ReactNode;
 }
 
+interface ContextMenuState {
+  workstream: Workstream;
+  x: number;
+  y: number;
+}
+
+interface FeedbackToast {
+  kind: "success" | "error";
+  message: string;
+}
+
 export function AppShell({ children }: AppShellProps) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+
   const [createOpen, setCreateOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [renameTarget, setRenameTarget] = useState<Workstream | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackToast | null>(null);
 
   const query = useQuery(workstreamsQueryOptions());
+
+  const showFeedback = useCallback(
+    (kind: FeedbackToast["kind"], message: string) => {
+      setFeedback({ kind, message });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!feedback) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setFeedback(null);
+    }, 2600);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  const archiveMutation = useMutation({
+    mutationFn: (id: string) => updateWorkstream(id, { status: "archived" }),
+    onSuccess: async (archived) => {
+      await queryClient.invalidateQueries({ queryKey: workstreamsQueryKey });
+      if (pathname === `/workstreams/${archived.id}`) {
+        void navigate({ to: "/workstreams" });
+      }
+      showFeedback("success", `Archived "${archived.name}"`);
+    },
+    onError: (err) => {
+      const msg =
+        err instanceof ApiError
+          ? `Failed to archive (${err.status}): ${err.message}`
+          : err.message;
+      showFeedback("error", msg);
+    },
+  });
+
+  const handleCopySessionId = useCallback(
+    async (workstream: Workstream) => {
+      try {
+        const agents = await queryClient.fetchQuery(
+          workstreamAgentsQueryOptions(workstream.id)
+        );
+        const orchestrator = agents.find(
+          (agent) => agent.role_name === "orchestrator"
+        );
+        const threadId = orchestrator?.thread_id;
+        if (!threadId) {
+          showFeedback("error", "No session ID available yet");
+          return;
+        }
+        await navigator.clipboard.writeText(threadId);
+        showFeedback("success", "Copied session ID");
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Failed to copy session ID";
+        showFeedback("error", msg);
+      }
+    },
+    [queryClient, showFeedback]
+  );
 
   const workstreams = useMemo(() => {
     if (!query.data) {
@@ -113,21 +199,36 @@ export function AppShell({ children }: AppShellProps) {
             </p>
           ) : (
             <div className="flex flex-col gap-0.5">
-              {workstreams.map((workstream) => (
-                <Link
-                  key={workstream.id}
-                  to="/workstreams/$workstreamId"
-                  params={{ workstreamId: workstream.id }}
-                  title={workstream.name}
-                  className="flex items-center rounded-md px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-background/60 hover:text-sidebar-foreground"
-                  activeProps={{
-                    className:
-                      "bg-card text-foreground shadow-xs ring-1 ring-border hover:bg-card hover:text-foreground",
-                  }}
-                >
-                  <span className="truncate">{workstream.name}</span>
-                </Link>
-              ))}
+              {workstreams.map((workstream) => {
+                const isMenuOpen = contextMenu?.workstream.id === workstream.id;
+                return (
+                  <Link
+                    key={workstream.id}
+                    to="/workstreams/$workstreamId"
+                    params={{ workstreamId: workstream.id }}
+                    title={workstream.name}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      setContextMenu({
+                        workstream,
+                        x: event.clientX,
+                        y: event.clientY,
+                      });
+                    }}
+                    className={cn(
+                      "flex items-center rounded-md px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-background/60 hover:text-sidebar-foreground",
+                      isMenuOpen &&
+                        "bg-background/60 text-sidebar-foreground ring-1 ring-sidebar-ring/60"
+                    )}
+                    activeProps={{
+                      className:
+                        "bg-card text-foreground shadow-xs ring-1 ring-border hover:bg-card hover:text-foreground",
+                    }}
+                  >
+                    <span className="truncate">{workstream.name}</span>
+                  </Link>
+                );
+              })}
             </div>
           )}
         </nav>
@@ -149,6 +250,22 @@ export function AppShell({ children }: AppShellProps) {
         <div className="mx-auto w-full max-w-5xl px-8 py-8">{children}</div>
       </main>
 
+      {contextMenu && (
+        <WorkstreamContextMenu
+          workstream={contextMenu.workstream}
+          x={contextMenu.x}
+          y={contextMenu.y}
+          onClose={() => setContextMenu(null)}
+          onRename={(ws) => setRenameTarget(ws)}
+          onCopySessionId={(ws) => {
+            void handleCopySessionId(ws);
+          }}
+          onArchive={(ws) => {
+            archiveMutation.mutate(ws.id);
+          }}
+        />
+      )}
+
       <CreateWorkstreamDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
@@ -160,7 +277,40 @@ export function AppShell({ children }: AppShellProps) {
         }}
       />
 
+      <RenameWorkstreamDialog
+        workstream={renameTarget}
+        open={renameTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRenameTarget(null);
+          }
+        }}
+        onRenamed={(updated) => {
+          showFeedback("success", `Renamed to "${updated.name}"`);
+        }}
+      />
+
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+
+      {feedback && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={cn(
+            "fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium shadow-md",
+            feedback.kind === "success"
+              ? "border-border bg-popover text-popover-foreground"
+              : "border-[var(--status-crimson-border)] bg-[var(--status-crimson-bg)] text-[var(--status-crimson-fg)]"
+          )}
+        >
+          {feedback.kind === "success" ? (
+            <Check className="size-3.5 shrink-0 text-[var(--status-sage-fg)]" />
+          ) : (
+            <AlertCircle className="size-3.5 shrink-0" />
+          )}
+          <span>{feedback.message}</span>
+        </div>
+      )}
     </div>
   );
 }
