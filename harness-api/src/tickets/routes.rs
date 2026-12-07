@@ -1,7 +1,7 @@
 use super::model::{
     CreateTicketRequest, ListTicketsQuery, Ticket, TicketError, TicketFilter, TicketPriority,
     TicketStatus, TicketSummary, TicketTitle, TicketUpdate, UpdateTicketRequest,
-    normalize_optional_id,
+    normalize_optional_param,
 };
 use super::service;
 use crate::state::AppState;
@@ -25,10 +25,6 @@ fn map_err(err: TicketError) -> (StatusCode, String) {
             StatusCode::BAD_REQUEST,
             "priority must be one of: low, medium, high, urgent".to_string(),
         ),
-        TicketError::WorkstreamNotFound => (
-            StatusCode::BAD_REQUEST,
-            "referenced workstream does not exist".to_string(),
-        ),
         TicketError::NotFound => (StatusCode::NOT_FOUND, "ticket not found".to_string()),
         TicketError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
     }
@@ -47,7 +43,6 @@ pub async fn create(
         Some(raw) => TicketPriority::parse(&raw).map_err(map_err)?,
         None => TicketPriority::Medium,
     };
-    let workstream_id = normalize_optional_id(body.workstream_id);
     let description_md = body.description_md.unwrap_or_default();
 
     let mut conn = state.db.lock().unwrap();
@@ -58,7 +53,6 @@ pub async fn create(
         description_md,
         status,
         priority,
-        workstream_id,
     )
     .map_err(map_err)?;
 
@@ -69,21 +63,13 @@ pub async fn list(
     State(state): State<AppState>,
     Query(query): Query<ListTicketsQuery>,
 ) -> Result<Json<Vec<TicketSummary>>, (StatusCode, String)> {
-    let status = match normalize_optional_id(query.status) {
+    let status = match normalize_optional_param(query.status) {
         Some(raw) => Some(TicketStatus::parse(&raw).map_err(map_err)?),
         None => None,
     };
-    let workstream_id = normalize_optional_id(query.workstream_id);
 
     let conn = state.db.lock().unwrap();
-    let items = service::list_tickets(
-        &conn,
-        TicketFilter {
-            status,
-            workstream_id,
-        },
-    )
-    .map_err(map_err)?;
+    let items = service::list_tickets(&conn, TicketFilter { status }).map_err(map_err)?;
     Ok(Json(items))
 }
 
@@ -113,7 +99,6 @@ pub async fn update(
         Some(raw) => Some(TicketPriority::parse(&raw).map_err(map_err)?),
         None => None,
     };
-    let workstream_id = body.workstream_id.map(normalize_optional_id);
 
     let conn = state.db.lock().unwrap();
     let updated = service::update_ticket(
@@ -125,7 +110,6 @@ pub async fn update(
             description_md: body.description_md,
             status,
             priority,
-            workstream_id,
         },
     )
     .map_err(map_err)?;

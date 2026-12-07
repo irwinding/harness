@@ -4,7 +4,6 @@ use super::model::{
 };
 use super::repo::{self, NewTicketRow};
 use crate::shared;
-use crate::workstreams::repo as workstreams_repo;
 use rusqlite::Connection;
 use std::fs;
 use std::io::ErrorKind;
@@ -30,16 +29,6 @@ fn write_ticket_to_disk(tickets_dir: &Path, ticket: &Ticket) -> Result<(), Ticke
     fs::write(&path, content).map_err(|e| TicketError::Internal(e.to_string()))
 }
 
-fn ensure_workstream_exists(conn: &Connection, workstream_id: &str) -> Result<(), TicketError> {
-    let exists = workstreams_repo::find_by_id(conn, workstream_id)
-        .map_err(|e| TicketError::Internal(e.to_string()))?
-        .is_some();
-    if !exists {
-        return Err(TicketError::WorkstreamNotFound);
-    }
-    Ok(())
-}
-
 pub fn create_ticket(
     conn: &mut Connection,
     tickets_dir: &Path,
@@ -47,12 +36,7 @@ pub fn create_ticket(
     description_md: String,
     status: TicketStatus,
     priority: TicketPriority,
-    workstream_id: Option<String>,
 ) -> Result<Ticket, TicketError> {
-    if let Some(ref ws_id) = workstream_id {
-        ensure_workstream_exists(conn, ws_id)?;
-    }
-
     let id = shared::new_id();
     let now = shared::now_utc();
     let title_str = title.into_inner();
@@ -64,7 +48,6 @@ pub fn create_ticket(
             title: &title_str,
             status,
             priority,
-            workstream_id: workstream_id.as_deref(),
             created_at: &now,
             updated_at: &now,
         },
@@ -84,8 +67,8 @@ pub fn list_tickets(
     conn: &Connection,
     filter: TicketFilter,
 ) -> Result<Vec<TicketSummary>, TicketError> {
-    let records = repo::list(conn, filter.status, filter.workstream_id.as_deref())
-        .map_err(|e| TicketError::Internal(e.to_string()))?;
+    let records =
+        repo::list(conn, filter.status).map_err(|e| TicketError::Internal(e.to_string()))?;
     Ok(records
         .into_iter()
         .map(TicketSummary::from_record)
@@ -111,10 +94,6 @@ pub fn update_ticket(
         .map_err(|e| TicketError::Internal(e.to_string()))?
         .ok_or(TicketError::NotFound)?;
 
-    if let Some(Some(ref ws_id)) = update.workstream_id {
-        ensure_workstream_exists(conn, ws_id)?;
-    }
-
     if let Some(title) = update.title {
         record.title = title.into_inner();
     }
@@ -123,9 +102,6 @@ pub fn update_ticket(
     }
     if let Some(priority) = update.priority {
         record.priority = priority;
-    }
-    if let Some(workstream_id) = update.workstream_id {
-        record.workstream_id = workstream_id;
     }
 
     record.updated_at = shared::now_utc();

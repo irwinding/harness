@@ -1,5 +1,4 @@
 import { type FormEvent, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -13,7 +12,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { workstreamsQueryOptions } from "@/features/workstreams/api";
 import { ApiError } from "@/lib/api";
 
 import {
@@ -41,17 +39,14 @@ export function CreateTicketDialog({
   const [title, setTitle] = useState("");
   const [status, setStatus] = useState<TicketStatus>("todo");
   const [priority, setPriority] = useState<TicketPriority>("medium");
-  const [workstreamId, setWorkstreamId] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const workstreamsQuery = useQuery(workstreamsQueryOptions());
   const mutation = useCreateTicketMutation();
 
   function resetForm() {
     setTitle("");
     setStatus("todo");
     setPriority("medium");
-    setWorkstreamId("");
     setValidationError(null);
     mutation.reset();
   }
@@ -79,7 +74,6 @@ export function CreateTicketDialog({
         title: trimmed,
         status,
         priority,
-        workstream_id: workstreamId || null,
         description_md: "",
       },
       {
@@ -167,24 +161,6 @@ export function CreateTicketDialog({
                   ))}
                 </select>
               </div>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ticket-workstream">Workstream (optional)</Label>
-              <select
-                id="ticket-workstream"
-                value={workstreamId}
-                onChange={(e) => setWorkstreamId(e.target.value)}
-                disabled={mutation.isPending}
-                className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
-              >
-                <option value="">No workstream</option>
-                {(workstreamsQuery.data ?? []).map((ws) => (
-                  <option key={ws.id} value={ws.id}>
-                    {ws.name}
-                  </option>
-                ))}
-              </select>
             </div>
 
             {errorMessage && (

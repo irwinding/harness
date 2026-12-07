@@ -22,7 +22,6 @@ export interface TicketSummary {
   title: string;
   status: TicketStatus;
   priority: TicketPriority;
-  workstream_id: string | null;
   file_path: string;
   created_at: string;
   updated_at: string;
@@ -34,7 +33,6 @@ export interface Ticket extends TicketSummary {
 
 export interface ListTicketsFilter {
   status?: TicketStatus;
-  workstream_id?: string;
 }
 
 export interface CreateTicketRequest {
@@ -42,7 +40,6 @@ export interface CreateTicketRequest {
   description_md?: string;
   status?: TicketStatus;
   priority?: TicketPriority;
-  workstream_id?: string | null;
 }
 
 export interface UpdateTicketRequest {
@@ -50,7 +47,6 @@ export interface UpdateTicketRequest {
   description_md?: string;
   status?: TicketStatus;
   priority?: TicketPriority;
-  workstream_id?: string | null;
 }
 
 export const ticketsQueryKey = ["tickets"] as const;
@@ -65,9 +61,6 @@ export function listTickets(
   const params = new URLSearchParams();
   if (filter?.status) {
     params.set("status", filter.status);
-  }
-  if (filter?.workstream_id) {
-    params.set("workstream_id", filter.workstream_id);
   }
   const query = params.toString();
   return apiFetch<TicketSummary[]>(query ? `/tickets?${query}` : "/tickets");
@@ -102,11 +95,7 @@ export function deleteTicket(ticketId: string): Promise<void> {
 
 export function ticketsQueryOptions(filter?: ListTicketsFilter) {
   return queryOptions({
-    queryKey: [
-      ...ticketsQueryKey,
-      filter?.status ?? "all",
-      filter?.workstream_id ?? "all",
-    ] as const,
+    queryKey: [...ticketsQueryKey, filter?.status ?? "all"] as const,
     queryFn: () => listTickets(filter),
   });
 }

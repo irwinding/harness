@@ -506,17 +506,6 @@ async fn approval_resolution_and_sse_streaming() {
 async fn tickets_crud_filters_and_local_markdown_sync() {
     let app = TestApp::new();
 
-    // Create a workstream to link a ticket to
-    let (_, ws_body) = app
-        .request(
-            "POST",
-            "/workstreams",
-            Some(json!({ "name": "Ticket Link WS" })),
-        )
-        .await;
-    let ws_created: Value = serde_json::from_str(&ws_body).unwrap();
-    let ws_id = ws_created["workstream"]["id"].as_str().unwrap().to_string();
-
     // Validation errors -> 400
     let (status, _) = app
         .request("POST", "/tickets", Some(json!({ "title": "   " })))
@@ -541,15 +530,6 @@ async fn tickets_crud_filters_and_local_markdown_sync() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    let (status, _) = app
-        .request(
-            "POST",
-            "/tickets",
-            Some(json!({ "title": "Missing WS", "workstream_id": "nonexistent-ws" })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
     // 1. Create first ticket -> 201, key HAR-1, writes local .md file
     let (status, body1) = app
         .request(
@@ -559,8 +539,7 @@ async fn tickets_crud_filters_and_local_markdown_sync() {
                 "title": "  Design local-first spec editor  ",
                 "description_md": "# Spec\n\n- [ ] Rich editing\n- [ ] Markdown toggle",
                 "status": "in_progress",
-                "priority": "high",
-                "workstream_id": ws_id
+                "priority": "high"
             })),
         )
         .await;
@@ -572,7 +551,6 @@ async fn tickets_crud_filters_and_local_markdown_sync() {
     assert_eq!(t1["title"], "Design local-first spec editor");
     assert_eq!(t1["status"], "in_progress");
     assert_eq!(t1["priority"], "high");
-    assert_eq!(t1["workstream_id"], ws_id);
     assert_eq!(t1["file_path"], "tickets/HAR-1.md");
     assert_eq!(
         t1["description_md"],
@@ -601,9 +579,8 @@ async fn tickets_crud_filters_and_local_markdown_sync() {
     assert_eq!(t2["key"], "HAR-2");
     assert_eq!(t2["status"], "todo");
     assert_eq!(t2["priority"], "medium");
-    assert!(t2["workstream_id"].is_null());
 
-    // 3. List all + filter by status + filter by workstream_id
+    // 3. List all + filter by status
     let (status, all_body) = app.request("GET", "/tickets", None).await;
     assert_eq!(status, StatusCode::OK);
     let all: Value = serde_json::from_str(&all_body).unwrap();
@@ -619,14 +596,6 @@ async fn tickets_crud_filters_and_local_markdown_sync() {
     assert_eq!(filtered_status.as_array().unwrap().len(), 1);
     assert_eq!(filtered_status[0]["id"], t1_id);
 
-    let (status, filtered_ws_body) = app
-        .request("GET", &format!("/tickets?workstream_id={ws_id}"), None)
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let filtered_ws: Value = serde_json::from_str(&filtered_ws_body).unwrap();
-    assert_eq!(filtered_ws.as_array().unwrap().len(), 1);
-    assert_eq!(filtered_ws[0]["id"], t1_id);
-
     // 4. External edit on local .md file is reflected by GET /tickets/{id}
     let edited_md = md1_raw.replace("- [ ] Rich editing", "- [x] Rich editing (edited locally)");
     std::fs::write(&md1_path, edited_md).unwrap();
@@ -639,7 +608,7 @@ async fn tickets_crud_filters_and_local_markdown_sync() {
         "# Spec\n\n- [x] Rich editing (edited locally)\n- [ ] Markdown toggle"
     );
 
-    // 5. PATCH updates metadata + markdown body and rewrites disk file (including clearing workstream_id)
+    // 5. PATCH updates metadata + markdown body and rewrites disk file
     let (status, patched_body) = app
         .request(
             "PATCH",
@@ -648,7 +617,6 @@ async fn tickets_crud_filters_and_local_markdown_sync() {
                 "title": "Updated spec title",
                 "status": "in_review",
                 "priority": "urgent",
-                "workstream_id": null,
                 "description_md": "## Final spec\n\nReady for review."
             })),
         )
@@ -658,7 +626,6 @@ async fn tickets_crud_filters_and_local_markdown_sync() {
     assert_eq!(patched["title"], "Updated spec title");
     assert_eq!(patched["status"], "in_review");
     assert_eq!(patched["priority"], "urgent");
-    assert!(patched["workstream_id"].is_null());
     assert_eq!(
         patched["description_md"],
         "## Final spec\n\nReady for review."
@@ -667,7 +634,6 @@ async fn tickets_crud_filters_and_local_markdown_sync() {
     let md1_updated = std::fs::read_to_string(&md1_path).unwrap();
     assert!(md1_updated.contains("status: in_review"));
     assert!(md1_updated.contains("priority: urgent"));
-    assert!(md1_updated.contains("workstream_id: null"));
     assert!(md1_updated.contains("## Final spec\n\nReady for review."));
 
     // 6. DELETE removes DB row and local .md file

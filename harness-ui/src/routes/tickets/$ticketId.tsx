@@ -30,7 +30,6 @@ import {
   TICKET_PRIORITY_OPTIONS,
   TICKET_STATUS_OPTIONS,
 } from "@/features/tickets/ticket-badges";
-import { workstreamsQueryOptions } from "@/features/workstreams/api";
 import { ApiError } from "@/lib/api";
 
 export const Route = createFileRoute("/tickets/$ticketId")({
@@ -42,7 +41,6 @@ function TicketDetailPage() {
   const navigate = useNavigate();
 
   const ticketQuery = useQuery(ticketQueryOptions(ticketId));
-  const workstreamsQuery = useQuery(workstreamsQueryOptions());
   const updateMutation = useUpdateTicketMutation(ticketId);
   const deleteMutation = useDeleteTicketMutation();
 
@@ -116,7 +114,6 @@ function TicketDetailPage() {
   function handleMetadataUpdate(patch: {
     status?: TicketStatus;
     priority?: TicketPriority;
-    workstream_id?: string | null;
   }) {
     setSaveError(null);
     updateMutation.mutate(patch, {
@@ -259,27 +256,6 @@ function TicketDetailPage() {
             {TICKET_PRIORITY_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span>Workstream</span>
-          <select
-            aria-label="Linked workstream"
-            value={ticket.workstream_id ?? ""}
-            onChange={(e) =>
-              handleMetadataUpdate({
-                workstream_id: e.target.value || null,
-              })
-            }
-            className="h-8 max-w-[220px] rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-          >
-            <option value="">No workstream</option>
-            {(workstreamsQuery.data ?? []).map((ws) => (
-              <option key={ws.id} value={ws.id}>
-                {ws.name}
               </option>
             ))}
           </select>

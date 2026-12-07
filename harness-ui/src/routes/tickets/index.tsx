@@ -1,13 +1,7 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import {
-  AlertCircle,
-  FileText,
-  Layers,
-  Plus,
-  RefreshCw,
-} from "lucide-react";
+import { AlertCircle, FileText, Plus, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -27,7 +21,6 @@ import {
   TicketPriorityBadge,
   TicketStatusBadge,
 } from "@/features/tickets/ticket-badges";
-import { workstreamsQueryOptions } from "@/features/workstreams/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/tickets/")({
@@ -51,15 +44,6 @@ function TicketsListPage() {
       statusFilter === "all" ? undefined : { status: statusFilter }
     )
   );
-  const workstreamsQuery = useQuery(workstreamsQueryOptions());
-
-  const workstreamNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const ws of workstreamsQuery.data ?? []) {
-      map.set(ws.id, ws.name);
-    }
-    return map;
-  }, [workstreamsQuery.data]);
 
   const tickets = ticketsQuery.data ?? [];
 
@@ -174,41 +158,29 @@ function TicketsListPage() {
       ) : (
         <div className="overflow-hidden rounded-lg border border-border bg-card shadow-xs">
           <ul className="divide-y divide-border">
-            {tickets.map((ticket) => {
-              const workstreamName = ticket.workstream_id
-                ? workstreamNameById.get(ticket.workstream_id)
-                : undefined;
+            {tickets.map((ticket) => (
+              <li key={ticket.id}>
+                <Link
+                  to="/tickets/$ticketId"
+                  params={{ ticketId: ticket.id }}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-accent/40 focus-visible:bg-accent/50 outline-none"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span className="shrink-0 font-mono text-xs font-medium text-muted-foreground">
+                      {ticket.key}
+                    </span>
+                    <span className="truncate text-sm font-medium text-foreground">
+                      {ticket.title}
+                    </span>
+                  </div>
 
-              return (
-                <li key={ticket.id}>
-                  <Link
-                    to="/tickets/$ticketId"
-                    params={{ ticketId: ticket.id }}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-accent/40 focus-visible:bg-accent/50 outline-none"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <span className="shrink-0 font-mono text-xs font-medium text-muted-foreground">
-                        {ticket.key}
-                      </span>
-                      <span className="truncate text-sm font-medium text-foreground">
-                        {ticket.title}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {workstreamName && (
-                        <span className="inline-flex max-w-[180px] items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-xs text-muted-foreground">
-                          <Layers className="size-3 shrink-0" />
-                          <span className="truncate">{workstreamName}</span>
-                        </span>
-                      )}
-                      <TicketPriorityBadge priority={ticket.priority} />
-                      <TicketStatusBadge status={ticket.status} />
-                    </div>
-                  </Link>
-                </li>
-              );
-            })}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <TicketPriorityBadge priority={ticket.priority} />
+                    <TicketStatusBadge status={ticket.status} />
+                  </div>
+                </Link>
+              </li>
+            ))}
           </ul>
         </div>
       )}

@@ -1,11 +1,10 @@
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug)]
 pub enum TicketError {
     InvalidTitle,
     InvalidStatus,
     InvalidPriority,
-    WorkstreamNotFound,
     NotFound,
     Internal(String),
 }
@@ -117,7 +116,6 @@ pub struct TicketRecord {
     pub title: String,
     pub status: TicketStatus,
     pub priority: TicketPriority,
-    pub workstream_id: Option<String>,
     pub file_path: String,
     pub created_at: String,
     pub updated_at: String,
@@ -132,7 +130,6 @@ pub struct Ticket {
     pub description_md: String,
     pub status: TicketStatus,
     pub priority: TicketPriority,
-    pub workstream_id: Option<String>,
     pub file_path: String,
     pub created_at: String,
     pub updated_at: String,
@@ -148,7 +145,6 @@ impl Ticket {
             description_md,
             status: record.status,
             priority: record.priority,
-            workstream_id: record.workstream_id,
             file_path: record.file_path,
             created_at: record.created_at,
             updated_at: record.updated_at,
@@ -164,7 +160,6 @@ pub struct TicketSummary {
     pub title: String,
     pub status: TicketStatus,
     pub priority: TicketPriority,
-    pub workstream_id: Option<String>,
     pub file_path: String,
     pub created_at: String,
     pub updated_at: String,
@@ -179,7 +174,6 @@ impl TicketSummary {
             title: record.title,
             status: record.status,
             priority: record.priority,
-            workstream_id: record.workstream_id,
             file_path: record.file_path,
             created_at: record.created_at,
             updated_at: record.updated_at,
@@ -193,15 +187,6 @@ pub struct CreateTicketRequest {
     pub description_md: Option<String>,
     pub status: Option<String>,
     pub priority: Option<String>,
-    pub workstream_id: Option<String>,
-}
-
-fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: Deserializer<'de>,
-{
-    Deserialize::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -210,19 +195,15 @@ pub struct UpdateTicketRequest {
     pub description_md: Option<String>,
     pub status: Option<String>,
     pub priority: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub workstream_id: Option<Option<String>>,
 }
 
 #[derive(Deserialize)]
 pub struct ListTicketsQuery {
     pub status: Option<String>,
-    pub workstream_id: Option<String>,
 }
 
 pub struct TicketFilter {
     pub status: Option<TicketStatus>,
-    pub workstream_id: Option<String>,
 }
 
 pub struct TicketUpdate {
@@ -230,10 +211,9 @@ pub struct TicketUpdate {
     pub description_md: Option<String>,
     pub status: Option<TicketStatus>,
     pub priority: Option<TicketPriority>,
-    pub workstream_id: Option<Option<String>>,
 }
 
-pub fn normalize_optional_id(raw: Option<String>) -> Option<String> {
+pub fn normalize_optional_param(raw: Option<String>) -> Option<String> {
     raw.and_then(|value| {
         let trimmed = value.trim();
         if trimmed.is_empty() {
@@ -254,19 +234,13 @@ fn yaml_quote(value: &str) -> String {
 }
 
 pub fn render_ticket_markdown(ticket: &Ticket) -> String {
-    let workstream_line = match &ticket.workstream_id {
-        Some(ws_id) => format!("workstream_id: {ws_id}"),
-        None => "workstream_id: null".to_string(),
-    };
-
     format!(
-        "---\nid: {}\nkey: {}\ntitle: {}\nstatus: {}\npriority: {}\n{}\ncreated_at: {}\nupdated_at: {}\n---\n\n{}",
+        "---\nid: {}\nkey: {}\ntitle: {}\nstatus: {}\npriority: {}\ncreated_at: {}\nupdated_at: {}\n---\n\n{}",
         ticket.id,
         ticket.key,
         yaml_quote(&ticket.title),
         ticket.status.as_str(),
         ticket.priority.as_str(),
-        workstream_line,
         ticket.created_at,
         ticket.updated_at,
         ticket.description_md,
@@ -374,7 +348,6 @@ mod tests {
             description_md: "# Overview\n\n- [x] Storage\n---\nHorizontal rule kept".to_string(),
             status: TicketStatus::InProgress,
             priority: TicketPriority::High,
-            workstream_id: Some("ws-123".to_string()),
             file_path: "tickets/HAR-1.md".to_string(),
             created_at: "2026-01-01T00:00:00.000Z".to_string(),
             updated_at: "2026-01-01T00:00:00.000Z".to_string(),
@@ -385,7 +358,6 @@ mod tests {
             rendered.starts_with("---\nid: 01950000-0000-7000-8000-000000000001\nkey: HAR-1\n")
         );
         assert!(rendered.contains("title: \"Add \\\"Markdown\\\": local-first specs\""));
-        assert!(rendered.contains("workstream_id: ws-123"));
 
         let parsed = parse_markdown_body(&rendered);
         assert_eq!(parsed, ticket.description_md);
@@ -401,14 +373,12 @@ mod tests {
             description_md: String::new(),
             status: TicketStatus::Todo,
             priority: TicketPriority::Medium,
-            workstream_id: None,
             file_path: "tickets/HAR-2.md".to_string(),
             created_at: "2026-01-01T00:00:00.000Z".to_string(),
             updated_at: "2026-01-01T00:00:00.000Z".to_string(),
         };
 
         let rendered = render_ticket_markdown(&ticket);
-        assert!(rendered.contains("workstream_id: null"));
         assert_eq!(parse_markdown_body(&rendered), "");
         assert_eq!(parse_markdown_body("# No frontmatter"), "# No frontmatter");
     }

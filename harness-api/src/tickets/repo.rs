@@ -26,10 +26,9 @@ fn row_to_ticket(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketRecord> {
         title: row.get(2)?,
         status,
         priority,
-        workstream_id: row.get(5)?,
-        file_path: row.get(6)?,
-        created_at: row.get(7)?,
-        updated_at: row.get(8)?,
+        file_path: row.get(5)?,
+        created_at: row.get(6)?,
+        updated_at: row.get(7)?,
     })
 }
 
@@ -38,7 +37,6 @@ pub struct NewTicketRow<'a> {
     pub title: &'a str,
     pub status: TicketStatus,
     pub priority: TicketPriority,
-    pub workstream_id: Option<&'a str>,
     pub created_at: &'a str,
     pub updated_at: &'a str,
 }
@@ -57,15 +55,14 @@ pub fn insert_next(
     let file_path = format_ticket_file_path(number);
 
     tx.execute(
-        "INSERT INTO tickets (id, number, title, status, priority, workstream_id, file_path, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO tickets (id, number, title, status, priority, file_path, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             new_ticket.id,
             number,
             new_ticket.title,
             new_ticket.status.as_str(),
             new_ticket.priority.as_str(),
-            new_ticket.workstream_id,
             file_path,
             new_ticket.created_at,
             new_ticket.updated_at,
@@ -80,7 +77,6 @@ pub fn insert_next(
         title: new_ticket.title.to_string(),
         status: new_ticket.status,
         priority: new_ticket.priority,
-        workstream_id: new_ticket.workstream_id.map(str::to_string),
         file_path,
         created_at: new_ticket.created_at.to_string(),
         updated_at: new_ticket.updated_at.to_string(),
@@ -90,24 +86,22 @@ pub fn insert_next(
 pub fn list(
     conn: &Connection,
     status: Option<TicketStatus>,
-    workstream_id: Option<&str>,
 ) -> rusqlite::Result<Vec<TicketRecord>> {
     let mut stmt = conn.prepare(
-        "SELECT id, number, title, status, priority, workstream_id, file_path, created_at, updated_at
+        "SELECT id, number, title, status, priority, file_path, created_at, updated_at
          FROM tickets
          WHERE (?1 IS NULL OR status = ?1)
-           AND (?2 IS NULL OR workstream_id = ?2)
          ORDER BY created_at DESC, number DESC",
     )?;
 
     let status_param = status.map(|s| s.as_str());
-    let rows = stmt.query_map(params![status_param, workstream_id], row_to_ticket)?;
+    let rows = stmt.query_map(params![status_param], row_to_ticket)?;
     rows.collect()
 }
 
 pub fn find_by_id(conn: &Connection, id: &str) -> rusqlite::Result<Option<TicketRecord>> {
     conn.query_row(
-        "SELECT id, number, title, status, priority, workstream_id, file_path, created_at, updated_at
+        "SELECT id, number, title, status, priority, file_path, created_at, updated_at
          FROM tickets
          WHERE id = ?1",
         params![id],
@@ -122,14 +116,12 @@ pub fn update(conn: &Connection, record: &TicketRecord) -> rusqlite::Result<usiz
          SET title = ?1,
              status = ?2,
              priority = ?3,
-             workstream_id = ?4,
-             updated_at = ?5
-         WHERE id = ?6",
+             updated_at = ?4
+         WHERE id = ?5",
         params![
             record.title,
             record.status.as_str(),
             record.priority.as_str(),
-            record.workstream_id,
             record.updated_at,
             record.id,
         ],
