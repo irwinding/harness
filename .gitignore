@@ -6,3 +6,4 @@ harness-api/workspaces/
 
 harness-ui/node_modules/
 harness-ui/dist/
+harness-ui/.tanstack/

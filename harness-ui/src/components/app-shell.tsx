@@ -2,11 +2,11 @@ import * as React from "react";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertCircle, Moon, Plus, RefreshCw, Sun } from "lucide-react";
+import { AlertCircle, Plus, RefreshCw, Settings } from "lucide-react";
 
+import { SettingsDialog } from "@/components/settings-dialog";
 import { workstreamsQueryOptions } from "@/features/workstreams/api";
 import { CreateWorkstreamDialog } from "@/features/workstreams/create-workstream-dialog";
-import { THEME_PRESETS, useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 interface AppShellProps {
@@ -14,9 +14,9 @@ interface AppShellProps {
 }
 
 export function AppShell({ children }: AppShellProps) {
-  const { preset, mode, setPreset, toggleMode } = useTheme();
   const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const query = useQuery(workstreamsQueryOptions());
 
@@ -119,21 +119,12 @@ export function AppShell({ children }: AppShellProps) {
                   to="/workstreams/$workstreamId"
                   params={{ workstreamId: workstream.id }}
                   title={workstream.name}
-                  className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-background/60 hover:text-sidebar-foreground"
+                  className="flex items-center rounded-md px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-background/60 hover:text-sidebar-foreground"
                   activeProps={{
                     className:
                       "bg-card text-foreground shadow-xs ring-1 ring-border hover:bg-card hover:text-foreground",
                   }}
                 >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "size-1.5 shrink-0 rounded-full",
-                      workstream.status === "active"
-                        ? "bg-[var(--status-sage-dot)]"
-                        : "bg-[var(--status-stone-dot)]"
-                    )}
-                  />
                   <span className="truncate">{workstream.name}</span>
                 </Link>
               ))}
@@ -141,56 +132,16 @@ export function AppShell({ children }: AppShellProps) {
           )}
         </nav>
 
-        <div className="flex flex-col gap-2.5 border-t border-sidebar-border p-3">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-              Theme
-            </span>
-            <button
-              type="button"
-              onClick={toggleMode}
-              aria-label={`Switch to ${mode === "dark" ? "light" : "dark"} mode`}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer"
-            >
-              {mode === "dark" ? (
-                <>
-                  <Moon className="size-3.5 text-primary" />
-                  <span>Dark</span>
-                </>
-              ) : (
-                <>
-                  <Sun className="size-3.5 text-primary" />
-                  <span>Light</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          <div
-            className="grid grid-cols-2 gap-1 rounded-md border border-border bg-background/70 p-1"
-            role="group"
-            aria-label="Theme preset"
+        <div className="border-t border-sidebar-border p-3">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Settings"
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-background/60 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring outline-none cursor-pointer"
           >
-            {THEME_PRESETS.map((item) => {
-              const active = preset === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setPreset(item.id)}
-                  aria-pressed={active}
-                  className={cn(
-                    "rounded-sm px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer truncate",
-                    active
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "text-muted-foreground hover:bg-card/80 hover:text-foreground"
-                  )}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
+            <Settings className="size-4 shrink-0" />
+            <span>Settings</span>
+          </button>
         </div>
       </aside>
 
@@ -208,6 +159,8 @@ export function AppShell({ children }: AppShellProps) {
           });
         }}
       />
+
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
     </div>
   );
 }
