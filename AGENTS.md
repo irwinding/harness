@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidelines for coding agents working in `harness-api`.
+Guidelines for coding agents working in this monorepo (`harness-api/` + `harness-ui/`).
 
 ## Collaboration style
 
@@ -10,9 +10,10 @@ Guidelines for coding agents working in `harness-api`.
 ## Validation
 
 Before committing:
-- Run `make lint` (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `./scripts/lint-arch.sh`).
+- Run `make lint` (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `harness-api/scripts/lint-arch.sh`, and `harness-ui` TypeScript typecheck).
+- Run `make test` (`cargo test`).
 - Verify migrations cleanly with `make db-reset` and `make db-status`.
-- Ensure local artifacts (`harness.db`, `workspaces/`, `/target`) remain untracked.
+- Ensure local artifacts (`harness-api/harness.db`, `harness-api/workspaces/`, `harness-api/target/`, `harness-ui/node_modules/`, `harness-ui/dist/`) remain untracked.
 
 ## Read the matching guide
 

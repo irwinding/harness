@@ -5,20 +5,29 @@ export PATH="$HOME/.cargo/bin:$PATH"
 staged="$(git diff --cached --name-only --diff-filter=ACMR)"
 
 # Block local database and workspace artifacts
-if printf '%s\n' "$staged" | grep -Eq '(^|/)harness\.db(-wal|-shm)?$|^workspaces/'; then
+if printf '%s\n' "$staged" | grep -Eq '(^|/)harness\.db(-wal|-shm)?$|(^|/)workspaces/'; then
   echo "pre-commit: refusing to commit local DB or workspaces/ artifacts:" >&2
-  printf '%s\n' "$staged" | grep -E '(^|/)harness\.db(-wal|-shm)?$|^workspaces/' >&2
+  printf '%s\n' "$staged" | grep -E '(^|/)harness\.db(-wal|-shm)?$|(^|/)workspaces/' >&2
   exit 1
 fi
 
-# Run formatting, clippy, and DDD architecture checks when Rust sources or Cargo.toml change
-if printf '%s\n' "$staged" | grep -Eq '\.rs$|^Cargo\.toml$'; then
-  echo "pre-commit: running cargo fmt --check..."
-  cargo fmt --check
-  echo "pre-commit: running cargo clippy..."
-  cargo clippy --all-targets -- -D warnings
-  echo "pre-commit: running scripts/lint-arch.sh..."
-  ./scripts/lint-arch.sh
-  echo "pre-commit: running cargo test..."
-  cargo test
+# Run Rust formatting, clippy, DDD architecture lint, and tests when harness-api changes
+if printf '%s\n' "$staged" | grep -Eq '^harness-api/.*\.rs$|^harness-api/Cargo\.toml$'; then
+  echo "pre-commit: running harness-api checks..."
+  (
+    cd harness-api
+    cargo fmt --check
+    cargo clippy --all-targets -- -D warnings
+    ./scripts/lint-arch.sh
+    cargo test
+  )
+fi
+
+# Run TypeScript typecheck when harness-ui changes
+if printf '%s\n' "$staged" | grep -Eq '^harness-ui/.*\.(ts|tsx)$|^harness-ui/package\.json$'; then
+  echo "pre-commit: running harness-ui typecheck..."
+  (
+    cd harness-ui
+    npm run typecheck
+  )
 fi

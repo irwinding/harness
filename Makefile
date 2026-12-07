@@ -1,26 +1,30 @@
-.PHONY: db db-status db-reset run lint test setup-hooks
+.PHONY: db db-status db-reset api ui lint test setup-hooks
 
 db:
-	cargo run --bin migrate
+	cd harness-api && cargo run --bin migrate
 
 db-status:
-	@sqlite3 harness.db "PRAGMA user_version;"
-	@sqlite3 harness.db ".tables"
+	@sqlite3 harness-api/harness.db "PRAGMA user_version;"
+	@sqlite3 harness-api/harness.db ".tables"
 
 db-reset:
-	rm -f harness.db
-	cargo run --bin migrate
+	rm -f harness-api/harness.db
+	cd harness-api && cargo run --bin migrate
 
-run:
-	cargo run --bin harness-api
+api:
+	cd harness-api && cargo run --bin harness-api
+
+ui:
+	cd harness-ui && npm run dev
 
 lint:
-	cargo fmt --check
-	cargo clippy --all-targets -- -D warnings
-	./scripts/lint-arch.sh
+	cd harness-api && cargo fmt --check
+	cd harness-api && cargo clippy --all-targets -- -D warnings
+	cd harness-api && ./scripts/lint-arch.sh
+	cd harness-ui && npm run typecheck
 
 test:
-	cargo test
+	cd harness-api && cargo test
 
 setup-hooks:
 	git config core.hooksPath .githooks

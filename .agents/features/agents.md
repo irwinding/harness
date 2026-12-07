@@ -1,6 +1,6 @@
 # Feature invariants: `agents`
 
-Domain path: `src/agents/`
+Domain path: `harness-api/src/agents/`
 
 ## Invariants
 

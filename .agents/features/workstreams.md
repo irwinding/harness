@@ -1,6 +1,6 @@
 # Feature invariants: `workstreams`
 
-Domain path: `src/workstreams/`
+Domain path: `harness-api/src/workstreams/`
 
 ## Invariants
 

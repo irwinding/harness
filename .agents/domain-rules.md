@@ -1,6 +1,6 @@
 # Domain-Driven Design & model rules
 
-Every feature domain lives under `src/<domain>/` with strict layer boundaries:
+Every backend feature domain lives under `harness-api/src/<domain>/` with strict layer boundaries:
 
 ```text
 src/<domain>/
