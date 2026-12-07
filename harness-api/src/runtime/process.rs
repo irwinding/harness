@@ -1,8 +1,8 @@
 use super::CodexRuntime;
 use super::protocol;
 use super::types::{
-    ApprovalDecisionKind, ApprovalKind, RuntimeError, ThreadHistory, ThreadStartConfig,
-    WorkstreamEvent,
+    ApprovalDecisionKind, ApprovalKind, RuntimeError, ThreadHistory, ThreadItemView,
+    ThreadStartConfig, ThreadTurn, WorkstreamEvent,
 };
 use crate::agents::{model::AgentStatus, repo as agents_repo};
 use crate::shared;
@@ -20,6 +20,176 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast, oneshot};
 use tokio::task::JoinHandle;
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
+
+#[derive(Default)]
+struct ThreadHistoryBuffer {
+    turns_by_thread: HashMap<String, Vec<ThreadTurn>>,
+}
+
+impl ThreadHistoryBuffer {
+    fn turns_for(&self, thread_id: &str) -> Vec<ThreadTurn> {
+        self.turns_by_thread
+            .get(thread_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn find_or_create_turn_mut<'a>(
+        turns: &'a mut Vec<ThreadTurn>,
+        turn_id: Option<&str>,
+    ) -> &'a mut ThreadTurn {
+        if let Some(tid) = turn_id.filter(|s| !s.is_empty()) {
+            if let Some(idx) = turns.iter().position(|t| t.id == tid) {
+                return &mut turns[idx];
+            }
+            turns.push(ThreadTurn {
+                id: tid.to_string(),
+                status: "inProgress".to_string(),
+                items: Vec::new(),
+            });
+            return turns.last_mut().expect("just pushed turn");
+        }
+
+        if turns.is_empty() {
+            turns.push(ThreadTurn {
+                id: "turn-0".to_string(),
+                status: "inProgress".to_string(),
+                items: Vec::new(),
+            });
+        }
+        turns.last_mut().expect("non-empty turns")
+    }
+
+    fn record_user_prompt(&mut self, thread_id: &str, turn_id: &str, prompt: &str) {
+        if thread_id.is_empty() {
+            return;
+        }
+        let turns = self
+            .turns_by_thread
+            .entry(thread_id.to_string())
+            .or_default();
+        let turn = Self::find_or_create_turn_mut(turns, Some(turn_id));
+
+        if turn.items.iter().any(|item| item.kind == "user_message") {
+            return;
+        }
+
+        turn.items.insert(
+            0,
+            ThreadItemView {
+                id: format!("user-{turn_id}"),
+                kind: "user_message".to_string(),
+                text: Some(prompt.to_string()),
+                command: None,
+                status: None,
+                output: None,
+            },
+        );
+    }
+
+    fn upsert_item(turn: &mut ThreadTurn, item: &ThreadItemView) {
+        if item.kind == "user_message" {
+            let synthetic_id = format!("user-{}", turn.id);
+            if let Some(existing) = turn
+                .items
+                .iter_mut()
+                .find(|i| i.id == item.id || i.id == synthetic_id)
+            {
+                if !item.id.is_empty() {
+                    existing.id = item.id.clone();
+                }
+                if item.text.as_deref().is_some_and(|t| !t.is_empty()) {
+                    existing.text = item.text.clone();
+                }
+                if item.status.is_some() {
+                    existing.status = item.status.clone();
+                }
+                return;
+            }
+        }
+
+        if let Some(existing) = turn.items.iter_mut().find(|i| i.id == item.id) {
+            if !item.kind.is_empty() {
+                existing.kind = item.kind.clone();
+            }
+            if item.text.as_deref().is_some_and(|t| !t.is_empty()) {
+                existing.text = item.text.clone();
+            }
+            if item.command.is_some() {
+                existing.command = item.command.clone();
+            }
+            if item.status.is_some() {
+                existing.status = item.status.clone();
+            }
+            if item.output.is_some() {
+                existing.output = item.output.clone();
+            }
+        } else {
+            turn.items.push(item.clone());
+        }
+    }
+
+    fn record_notification(
+        &mut self,
+        turn_id: Option<&str>,
+        parsed: &protocol::ParsedNotification,
+    ) {
+        let thread_id = &parsed.thread_id;
+        if thread_id.is_empty() {
+            return;
+        }
+        let turns = self.turns_by_thread.entry(thread_id.clone()).or_default();
+
+        match &parsed.event {
+            WorkstreamEvent::TurnStarted { turn_id, .. } => {
+                Self::find_or_create_turn_mut(turns, Some(turn_id.as_str()));
+            }
+            WorkstreamEvent::ItemStarted { item, .. }
+            | WorkstreamEvent::ItemCompleted { item, .. } => {
+                let turn = Self::find_or_create_turn_mut(turns, turn_id);
+                Self::upsert_item(turn, item);
+            }
+            WorkstreamEvent::MessageDelta { item_id, delta, .. } => {
+                let turn = Self::find_or_create_turn_mut(turns, turn_id);
+                if let Some(existing) = turn.items.iter_mut().find(|i| i.id == *item_id) {
+                    existing
+                        .text
+                        .get_or_insert_with(String::new)
+                        .push_str(delta);
+                } else {
+                    turn.items.push(ThreadItemView {
+                        id: item_id.clone(),
+                        kind: "agent_message".to_string(),
+                        text: Some(delta.clone()),
+                        command: None,
+                        status: None,
+                        output: None,
+                    });
+                }
+            }
+            WorkstreamEvent::TurnCompleted { turn_id, .. } => {
+                let turn = Self::find_or_create_turn_mut(turns, Some(turn_id.as_str()));
+                turn.status = if parsed.turn_failed {
+                    "failed".to_string()
+                } else {
+                    "completed".to_string()
+                };
+            }
+            WorkstreamEvent::TurnError { .. } if parsed.is_terminal_error => {
+                let turn = Self::find_or_create_turn_mut(turns, turn_id);
+                turn.status = "failed".to_string();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn is_unsupported_protocol_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("-32601")
+        || lower.contains("not supported")
+        || lower.contains("method not found")
+}
 
 struct PendingApproval {
     rpc_id: Value,
@@ -107,6 +277,7 @@ pub struct ProcessCodexRuntime {
     mcp_bin_path: Option<PathBuf>,
     sessions: Arc<AsyncMutex<HashMap<String, Arc<WorkstreamSession>>>>,
     channels: Arc<StdMutex<HashMap<String, broadcast::Sender<WorkstreamEvent>>>>,
+    thread_histories: Arc<StdMutex<ThreadHistoryBuffer>>,
 }
 
 impl ProcessCodexRuntime {
@@ -122,6 +293,7 @@ impl ProcessCodexRuntime {
             mcp_bin_path,
             sessions: Arc::new(AsyncMutex::new(HashMap::new())),
             channels: Arc::new(StdMutex::new(HashMap::new())),
+            thread_histories: Arc::new(StdMutex::new(ThreadHistoryBuffer::default())),
         }
     }
 
@@ -198,6 +370,7 @@ impl ProcessCodexRuntime {
             session.clone(),
             self.db.clone(),
             self.sessions.clone(),
+            self.thread_histories.clone(),
             self.channel_for(workstream_id),
         );
         *session.reader_task.lock().await = Some(reader_handle);
@@ -222,6 +395,7 @@ fn spawn_stdout_reader(
     session: Arc<WorkstreamSession>,
     db: Arc<StdMutex<Connection>>,
     sessions: Arc<AsyncMutex<HashMap<String, Arc<WorkstreamSession>>>>,
+    thread_histories: Arc<StdMutex<ThreadHistoryBuffer>>,
     tx: broadcast::Sender<WorkstreamEvent>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -251,9 +425,12 @@ fn spawn_stdout_reader(
                                 let err_msg = err
                                     .get("message")
                                     .and_then(Value::as_str)
-                                    .unwrap_or("json-rpc error")
-                                    .to_string();
-                                let _ = waiter.send(Err(err_msg));
+                                    .unwrap_or("json-rpc error");
+                                let formatted = match err.get("code").and_then(Value::as_i64) {
+                                    Some(code) => format!("{code}: {err_msg}"),
+                                    None => err_msg.to_string(),
+                                };
+                                let _ = waiter.send(Err(formatted));
                             } else {
                                 let result = msg.get("result").cloned().unwrap_or(Value::Null);
                                 let _ = waiter.send(Ok(result));
@@ -316,6 +493,11 @@ fn spawn_stdout_reader(
                         method_name,
                         &params,
                     ) {
+                        let turn_id = params.get("turnId").and_then(Value::as_str);
+                        {
+                            let mut histories = thread_histories.lock().unwrap();
+                            histories.record_notification(turn_id, &parsed);
+                        }
                         if parsed.turn_completed || parsed.is_terminal_error {
                             let next_status = if parsed.turn_failed || parsed.is_terminal_error {
                                 AgentStatus::Error
@@ -459,10 +641,30 @@ impl CodexRuntime for ProcessCodexRuntime {
         thread_id: &str,
     ) -> Result<ThreadHistory, RuntimeError> {
         let session = self.get_or_spawn_session(workstream_id).await?;
-        let result = session
+        match session
             .send_request(|id| protocol::build_thread_read_request(id, thread_id))
-            .await?;
-        Ok(protocol::parse_thread_read_response(agent_id, &result))
+            .await
+        {
+            Ok(result) => {
+                let mut history = protocol::parse_thread_read_response(agent_id, &result);
+                if history.thread_id.is_none() {
+                    history.thread_id = Some(thread_id.to_string());
+                }
+                if history.turns.is_empty() {
+                    history.turns = self.thread_histories.lock().unwrap().turns_for(thread_id);
+                }
+                Ok(history)
+            }
+            Err(RuntimeError::ProtocolError(msg)) if is_unsupported_protocol_error(&msg) => {
+                let turns = self.thread_histories.lock().unwrap().turns_for(thread_id);
+                Ok(ThreadHistory {
+                    agent_id: agent_id.to_string(),
+                    thread_id: Some(thread_id.to_string()),
+                    turns,
+                })
+            }
+            Err(err) => Err(err),
+        }
     }
 
     async fn start_turn(
@@ -490,6 +692,11 @@ impl CodexRuntime for ProcessCodexRuntime {
                 RuntimeError::ProtocolError("turn/start response missing turn.id".to_string())
             })?
             .to_string();
+
+        self.thread_histories
+            .lock()
+            .unwrap()
+            .record_user_prompt(thread_id, &turn_id, prompt);
 
         Ok(turn_id)
     }
@@ -554,5 +761,190 @@ impl CodexRuntime for ProcessCodexRuntime {
             let _ = child.kill().await;
             let _ = child.wait().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn records_full_turn_lifecycle_in_memory() {
+        let mut buffer = ThreadHistoryBuffer::default();
+        buffer.record_user_prompt("thr_1", "turn_1", "List files");
+
+        let started = protocol::parse_server_notification(
+            "ws_1",
+            "ag_1",
+            "item/started",
+            &json!({
+                "threadId": "thr_1",
+                "turnId": "turn_1",
+                "item": {
+                    "id": "cmd_1",
+                    "type": "commandExecution",
+                    "command": "ls",
+                    "status": "inProgress"
+                }
+            }),
+        )
+        .unwrap();
+        buffer.record_notification(Some("turn_1"), &started);
+
+        let cmd_done = protocol::parse_server_notification(
+            "ws_1",
+            "ag_1",
+            "item/completed",
+            &json!({
+                "threadId": "thr_1",
+                "turnId": "turn_1",
+                "item": {
+                    "id": "cmd_1",
+                    "type": "commandExecution",
+                    "command": "ls",
+                    "status": "completed",
+                    "aggregatedOutput": "Cargo.toml\nsrc"
+                }
+            }),
+        )
+        .unwrap();
+        buffer.record_notification(Some("turn_1"), &cmd_done);
+
+        for chunk in ["Here are ", "the files."] {
+            let delta = protocol::parse_server_notification(
+                "ws_1",
+                "ag_1",
+                "item/agentMessage/delta",
+                &json!({
+                    "threadId": "thr_1",
+                    "turnId": "turn_1",
+                    "itemId": "msg_1",
+                    "delta": chunk
+                }),
+            )
+            .unwrap();
+            buffer.record_notification(Some("turn_1"), &delta);
+        }
+
+        let msg_done = protocol::parse_server_notification(
+            "ws_1",
+            "ag_1",
+            "item/completed",
+            &json!({
+                "threadId": "thr_1",
+                "turnId": "turn_1",
+                "item": {
+                    "id": "msg_1",
+                    "type": "agentMessage",
+                    "text": "Here are the files."
+                }
+            }),
+        )
+        .unwrap();
+        buffer.record_notification(Some("turn_1"), &msg_done);
+
+        let turn_done = protocol::parse_server_notification(
+            "ws_1",
+            "ag_1",
+            "turn/completed",
+            &json!({
+                "threadId": "thr_1",
+                "turn": { "id": "turn_1", "status": "completed", "items": [] }
+            }),
+        )
+        .unwrap();
+        buffer.record_notification(Some("turn_1"), &turn_done);
+
+        let turns = buffer.turns_for("thr_1");
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].id, "turn_1");
+        assert_eq!(turns[0].status, "completed");
+        assert_eq!(turns[0].items.len(), 3);
+        assert_eq!(turns[0].items[0].kind, "user_message");
+        assert_eq!(turns[0].items[0].text.as_deref(), Some("List files"));
+        assert_eq!(turns[0].items[1].kind, "command_execution");
+        assert_eq!(turns[0].items[1].status.as_deref(), Some("completed"));
+        assert_eq!(turns[0].items[1].output.as_deref(), Some("Cargo.toml\nsrc"));
+        assert_eq!(turns[0].items[2].kind, "agent_message");
+        assert_eq!(
+            turns[0].items[2].text.as_deref(),
+            Some("Here are the files.")
+        );
+    }
+
+    #[test]
+    fn deduplicates_user_message_when_codex_also_emits_item() {
+        let mut buffer = ThreadHistoryBuffer::default();
+        buffer.record_user_prompt("thr_1", "turn_1", "Hello");
+
+        let user_item = protocol::parse_server_notification(
+            "ws_1",
+            "ag_1",
+            "item/completed",
+            &json!({
+                "threadId": "thr_1",
+                "turnId": "turn_1",
+                "item": {
+                    "id": "item_real_user",
+                    "type": "userMessage",
+                    "content": [{ "type": "text", "text": "Hello" }]
+                }
+            }),
+        )
+        .unwrap();
+        buffer.record_notification(Some("turn_1"), &user_item);
+
+        let turns = buffer.turns_for("thr_1");
+        assert_eq!(turns[0].items.len(), 1);
+        assert_eq!(turns[0].items[0].id, "item_real_user");
+        assert_eq!(turns[0].items[0].text.as_deref(), Some("Hello"));
+    }
+
+    #[test]
+    fn marks_turn_failed_only_on_terminal_error() {
+        let mut buffer = ThreadHistoryBuffer::default();
+        buffer.record_user_prompt("thr_1", "turn_1", "Do work");
+
+        let retryable = protocol::parse_server_notification(
+            "ws_1",
+            "ag_1",
+            "error",
+            &json!({
+                "threadId": "thr_1",
+                "turnId": "turn_1",
+                "willRetry": true,
+                "error": { "message": "transient rate limit" }
+            }),
+        )
+        .unwrap();
+        buffer.record_notification(Some("turn_1"), &retryable);
+        assert_eq!(buffer.turns_for("thr_1")[0].status, "inProgress");
+
+        let terminal = protocol::parse_server_notification(
+            "ws_1",
+            "ag_1",
+            "error",
+            &json!({
+                "threadId": "thr_1",
+                "turnId": "turn_1",
+                "willRetry": false,
+                "error": { "message": "fatal failure" }
+            }),
+        )
+        .unwrap();
+        buffer.record_notification(Some("turn_1"), &terminal);
+        assert_eq!(buffer.turns_for("thr_1")[0].status, "failed");
+    }
+
+    #[test]
+    fn detects_unsupported_protocol_errors() {
+        assert!(is_unsupported_protocol_error(
+            "-32601: list_turns is not supported yet"
+        ));
+        assert!(is_unsupported_protocol_error(
+            "list_turns is not supported yet"
+        ));
+        assert!(is_unsupported_protocol_error("Method not found"));
+        assert!(!is_unsupported_protocol_error("thread not found"));
     }
 }
