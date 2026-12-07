@@ -3,7 +3,7 @@ use harness_api::{
     agents, db,
     runtime::{CodexRuntime, ProcessCodexRuntime},
     state::AppState,
-    workstreams,
+    tickets, workstreams,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -23,6 +23,7 @@ async fn shutdown_signal() {
 async fn main() {
     // 1. Startup
     std::fs::create_dir_all("workspaces").expect("Could not create workspaces dir");
+    std::fs::create_dir_all("tickets").expect("Could not create tickets dir");
 
     let conn = db::open_db();
     let version: usize = conn
@@ -42,6 +43,7 @@ async fn main() {
     let state = AppState {
         db,
         workspaces_dir: PathBuf::from("workspaces"),
+        tickets_dir: PathBuf::from("tickets"),
         runtime: runtime.clone(),
     };
 
@@ -49,6 +51,7 @@ async fn main() {
         .route("/health", get(health))
         .merge(workstreams::router())
         .merge(agents::router())
+        .merge(tickets::router())
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
