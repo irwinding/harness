@@ -10,18 +10,12 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as DesignSystemRouteImport } from './routes/design-system'
 import { Route as WorkstreamsIndexRouteImport } from './routes/workstreams/index'
 import { Route as WorkstreamsWorkstreamIdRouteImport } from './routes/workstreams/$workstreamId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const DesignSystemRoute = DesignSystemRouteImport.update({
-  id: '/design-system',
-  path: '/design-system',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WorkstreamsIndexRoute = WorkstreamsIndexRouteImport.update({
@@ -37,40 +31,30 @@ const WorkstreamsWorkstreamIdRoute = WorkstreamsWorkstreamIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/design-system': typeof DesignSystemRoute
   '/workstreams/$workstreamId': typeof WorkstreamsWorkstreamIdRoute
   '/workstreams/': typeof WorkstreamsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/design-system': typeof DesignSystemRoute
   '/workstreams/$workstreamId': typeof WorkstreamsWorkstreamIdRoute
   '/workstreams': typeof WorkstreamsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/design-system': typeof DesignSystemRoute
   '/workstreams/$workstreamId': typeof WorkstreamsWorkstreamIdRoute
   '/workstreams/': typeof WorkstreamsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths:
-    '/' | '/design-system' | '/workstreams/$workstreamId' | '/workstreams/'
+  fullPaths: '/' | '/workstreams/$workstreamId' | '/workstreams/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/design-system' | '/workstreams/$workstreamId' | '/workstreams'
-  id:
-    | '__root__'
-    | '/'
-    | '/design-system'
-    | '/workstreams/$workstreamId'
-    | '/workstreams/'
+  to: '/' | '/workstreams/$workstreamId' | '/workstreams'
+  id: '__root__' | '/' | '/workstreams/$workstreamId' | '/workstreams/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  DesignSystemRoute: typeof DesignSystemRoute
   WorkstreamsWorkstreamIdRoute: typeof WorkstreamsWorkstreamIdRoute
   WorkstreamsIndexRoute: typeof WorkstreamsIndexRoute
 }
@@ -82,13 +66,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/design-system': {
-      id: '/design-system'
-      path: '/design-system'
-      fullPath: '/design-system'
-      preLoaderRoute: typeof DesignSystemRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/workstreams/': {
@@ -110,7 +87,6 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  DesignSystemRoute: DesignSystemRoute,
   WorkstreamsWorkstreamIdRoute: WorkstreamsWorkstreamIdRoute,
   WorkstreamsIndexRoute: WorkstreamsIndexRoute,
 }

@@ -15,16 +15,22 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError } from "@/lib/api";
 
-import { createWorkstream, workstreamsQueryKey } from "./api";
+import {
+  type CreateWorkstreamResponse,
+  createWorkstream,
+  workstreamsQueryKey,
+} from "./api";
 
 export interface CreateWorkstreamDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCreated?: (response: CreateWorkstreamResponse) => void;
 }
 
 export function CreateWorkstreamDialog({
   open,
   onOpenChange,
+  onCreated,
 }: CreateWorkstreamDialogProps) {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
@@ -32,12 +38,13 @@ export function CreateWorkstreamDialog({
 
   const mutation = useMutation({
     mutationFn: createWorkstream,
-    onSuccess: async () => {
+    onSuccess: async (data) => {
       await queryClient.invalidateQueries({ queryKey: workstreamsQueryKey });
       setName("");
       setValidationError(null);
       mutation.reset();
       onOpenChange(false);
+      onCreated?.(data);
     },
   });
 
