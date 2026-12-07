@@ -1,6 +1,6 @@
 use super::types::{
-    ApprovalDecisionKind, ApprovalKind, ThreadHistory, ThreadItemView, ThreadStartConfig,
-    ThreadTurn, WorkstreamEvent,
+    ApprovalDecisionKind, ApprovalKind, ModelOption, ThreadHistory, ThreadItemView,
+    ThreadStartConfig, ThreadTurn, WorkstreamEvent,
 };
 use serde_json::{Value, json};
 
@@ -72,20 +72,113 @@ pub fn build_thread_read_request(id: u64, thread_id: &str) -> Value {
     })
 }
 
-pub fn build_turn_start_request(id: u64, thread_id: &str, prompt: &str) -> Value {
+pub fn build_model_list_request(id: u64) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "model/list",
+        "params": {}
+    })
+}
+
+pub fn parse_model_list_response(result: &Value) -> Vec<ModelOption> {
+    let entries = result
+        .get("data")
+        .and_then(Value::as_array)
+        .or_else(|| result.get("models").and_then(Value::as_array))
+        .or_else(|| result.as_array());
+
+    let Some(entries) = entries else {
+        return Vec::new();
+    };
+
+    entries
+        .iter()
+        .filter(|entry| {
+            !entry
+                .get("hidden")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
+        .filter_map(|entry| {
+            let id = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .or_else(|| entry.get("model").and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?
+                .to_string();
+
+            let display_name = entry
+                .get("displayName")
+                .or_else(|| entry.get("display_name"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&id)
+                .to_string();
+
+            let is_default = entry
+                .get("isDefault")
+                .or_else(|| entry.get("is_default"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+
+            let supported_reasoning_efforts = entry
+                .get("supportedReasoningEfforts")
+                .or_else(|| entry.get("supported_reasoning_efforts"))
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| {
+                            item.as_str()
+                                .or_else(|| item.get("reasoningEffort").and_then(Value::as_str))
+                                .or_else(|| item.get("effort").and_then(Value::as_str))
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(String::from)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            Some(ModelOption {
+                id,
+                display_name,
+                is_default,
+                supported_reasoning_efforts,
+            })
+        })
+        .collect()
+}
+
+pub fn build_turn_start_request(
+    id: u64,
+    thread_id: &str,
+    prompt: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Value {
+    let mut params = json!({
+        "threadId": thread_id,
+        "input": [
+            {
+                "type": "text",
+                "text": prompt,
+            }
+        ]
+    });
+    if let Some(model) = model {
+        params["model"] = Value::String(model.to_string());
+    }
+    if let Some(effort) = effort {
+        params["effort"] = Value::String(effort.to_string());
+    }
     json!({
         "jsonrpc": "2.0",
         "id": id,
         "method": "turn/start",
-        "params": {
-            "threadId": thread_id,
-            "input": [
-                {
-                    "type": "text",
-                    "text": prompt,
-                }
-            ]
-        }
+        "params": params,
     })
 }
 
@@ -561,6 +654,60 @@ mod tests {
         assert_eq!(req["method"], "thread/read");
         assert_eq!(req["params"]["threadId"], "thr_42");
         assert_eq!(req["params"]["includeTurns"], false);
+    }
+
+    #[test]
+    fn build_turn_start_request_handles_optional_model_and_effort() {
+        let without = build_turn_start_request(1, "thr_1", "Hello", None, None);
+        assert_eq!(without["method"], "turn/start");
+        assert_eq!(without["params"]["threadId"], "thr_1");
+        assert!(without["params"].get("model").is_none());
+        assert!(without["params"].get("effort").is_none());
+
+        let with = build_turn_start_request(2, "thr_1", "Hello", Some("gpt-6.2-sol"), Some("high"));
+        assert_eq!(with["params"]["model"], "gpt-6.2-sol");
+        assert_eq!(with["params"]["effort"], "high");
+    }
+
+    #[test]
+    fn parses_model_list_response_objects_and_filters_hidden() {
+        let raw = json!({
+            "data": [
+                {
+                    "id": "gpt-6.2-sol",
+                    "displayName": "GPT-6.2-Sol",
+                    "isDefault": true,
+                    "hidden": false,
+                    "supportedReasoningEfforts": [
+                        { "reasoningEffort": "low", "description": "Fast" },
+                        { "reasoningEffort": "high", "description": "Deep" }
+                    ]
+                },
+                {
+                    "id": "gpt-hidden",
+                    "displayName": "Hidden Model",
+                    "hidden": true,
+                    "supportedReasoningEfforts": ["low"]
+                },
+                {
+                    "id": "gpt-6.2-astra",
+                    "displayName": "GPT-6.2-Astra",
+                    "isDefault": false,
+                    "supportedReasoningEfforts": ["medium", "max"]
+                }
+            ]
+        });
+
+        let models = parse_model_list_response(&raw);
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "gpt-6.2-sol");
+        assert_eq!(models[0].display_name, "GPT-6.2-Sol");
+        assert!(models[0].is_default);
+        assert_eq!(models[0].supported_reasoning_efforts, vec!["low", "high"]);
+
+        assert_eq!(models[1].id, "gpt-6.2-astra");
+        assert!(!models[1].is_default);
+        assert_eq!(models[1].supported_reasoning_efforts, vec!["medium", "max"]);
     }
 
     #[test]

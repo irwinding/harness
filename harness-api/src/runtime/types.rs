@@ -121,6 +121,20 @@ pub struct ThreadHistory {
     pub turns: Vec<ThreadTurn>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelOption {
+    pub id: String,
+    pub display_name: String,
+    pub is_default: bool,
+    pub supported_reasoning_efforts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TurnOptions {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 pub enum WorkstreamEvent {

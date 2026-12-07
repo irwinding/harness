@@ -494,3 +494,74 @@ async fn approval_resolution_and_sse_streaming() {
     assert!(collected.contains("event: approval.resolved"));
     assert!(collected.contains("\"decision\":\"accept\""));
 }
+
+#[tokio::test]
+async fn list_models_and_forward_model_and_effort_on_start_turn() {
+    let app = TestApp::new();
+
+    // GET /models returns deterministic list from runtime
+    let (status, models_body) = app.request("GET", "/models", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let models: Value = serde_json::from_str(&models_body).unwrap();
+    let arr = models.as_array().unwrap();
+    assert!(arr.len() >= 2);
+    assert_eq!(arr[0]["id"], "gpt-6.2-sol");
+    assert_eq!(arr[0]["is_default"], true);
+    assert!(
+        arr[0]["supported_reasoning_efforts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "high")
+    );
+
+    // Create workstream and orchestrator
+    let (_, ws_body) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({ "name": "Model test" })),
+        )
+        .await;
+    let created: Value = serde_json::from_str(&ws_body).unwrap();
+    let orch_id = created["orchestrator"]["id"].as_str().unwrap();
+
+    // Blank model or effort -> 400
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/agents/{orch_id}/turns"),
+            Some(json!({ "prompt": "Hello", "model": "   " })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/agents/{orch_id}/turns"),
+            Some(json!({ "prompt": "Hello", "effort": "  " })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Valid turn with model + effort -> 202 and forwarded to runtime
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/agents/{orch_id}/turns"),
+            Some(json!({
+                "prompt": "Explain ownership",
+                "model": " gpt-6.2-astra ",
+                "effort": " xhigh "
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    let recorded = app.mock_runtime.recorded_turn_starts();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].prompt, "Explain ownership");
+    assert_eq!(recorded[0].model.as_deref(), Some("gpt-6.2-astra"));
+    assert_eq!(recorded[0].effort.as_deref(), Some("xhigh"));
+}

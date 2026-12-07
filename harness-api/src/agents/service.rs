@@ -3,7 +3,8 @@ use super::model::{
 };
 use super::repo;
 use crate::runtime::{
-    CodexRuntime, RuntimeError, ThreadHistory, ThreadStartConfig, WorkstreamEvent,
+    CodexRuntime, ModelOption, RuntimeError, ThreadHistory, ThreadStartConfig, TurnOptions,
+    WorkstreamEvent,
 };
 use crate::shared;
 use crate::workstreams::{repo as workstreams_repo, service as workstreams_service};
@@ -112,7 +113,13 @@ pub async fn spawn_worker_with_runtime(
         );
 
         if let Err(err) = runtime
-            .start_turn(workstream_id, &worker.id, &thread_id, prompt_text.as_str())
+            .start_turn(
+                workstream_id,
+                &worker.id,
+                &thread_id,
+                prompt_text.as_str(),
+                TurnOptions::default(),
+            )
             .await
         {
             let err_ts = shared::now_utc();
@@ -153,11 +160,19 @@ pub fn get_agent_detail(conn: &Connection, agent_id: &str) -> Result<AgentDetail
     Ok(AgentDetail { agent, permissions })
 }
 
+pub async fn list_models(runtime: &dyn CodexRuntime) -> Result<Vec<ModelOption>, AgentError> {
+    runtime
+        .list_models()
+        .await
+        .map_err(|e| AgentError::Internal(e.to_string()))
+}
+
 pub async fn start_turn(
     db: &Arc<Mutex<Connection>>,
     runtime: &dyn CodexRuntime,
     agent_id: &str,
     prompt: PromptText,
+    options: TurnOptions,
 ) -> Result<StartTurnResponse, AgentError> {
     let (agent, workspace_path, permissions) = {
         let conn = db.lock().unwrap();
@@ -214,7 +229,13 @@ pub async fn start_turn(
                     let _ = repo::update_thread_id(&conn, &agent.id, &tid, &now);
                 }
                 runtime
-                    .start_turn(&agent.workstream_id, &agent.id, &tid, prompt.as_str())
+                    .start_turn(
+                        &agent.workstream_id,
+                        &agent.id,
+                        &tid,
+                        prompt.as_str(),
+                        options,
+                    )
                     .await
                     .map(|turn_id| (tid, turn_id))
             }
@@ -226,6 +247,7 @@ pub async fn start_turn(
                 &agent.id,
                 &existing_tid,
                 prompt.as_str(),
+                options.clone(),
             )
             .await
         {
@@ -241,6 +263,7 @@ pub async fn start_turn(
                             &agent.id,
                             &resumed_tid,
                             prompt.as_str(),
+                            options,
                         )
                         .await
                         .map(|turn_id| (resumed_tid, turn_id)),
