@@ -1,7 +1,7 @@
 use super::CodexRuntime;
 use super::types::{
-    ApprovalDecisionKind, ApprovalKind, RuntimeError, ThreadHistory, ThreadItemView,
-    ThreadStartConfig, ThreadTurn, WorkstreamEvent,
+    ApprovalDecisionKind, ApprovalKind, ModelOption, RuntimeError, ThreadHistory, ThreadItemView,
+    ThreadStartConfig, ThreadTurn, TurnOptions, WorkstreamEvent,
 };
 use async_trait::async_trait;
 use std::collections::{HashMap, HashSet};
@@ -29,6 +29,16 @@ pub struct RecordedThreadStart {
     pub config: ThreadStartConfig,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedTurnStart {
+    pub workstream_id: String,
+    pub agent_id: String,
+    pub thread_id: String,
+    pub prompt: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
 #[derive(Default)]
 struct MockState {
     threads: HashMap<String, Vec<ThreadTurn>>,
@@ -36,6 +46,7 @@ struct MockState {
     pending_approvals: HashMap<(String, String), ApprovalKind>,
     resolved_approvals: Vec<(String, String, ApprovalDecisionKind)>,
     started_threads: Vec<RecordedThreadStart>,
+    started_turns: Vec<RecordedTurnStart>,
     resumed_threads: Vec<String>,
     shutdown_workstreams: Vec<String>,
     channels: HashMap<String, broadcast::Sender<WorkstreamEvent>>,
@@ -105,6 +116,10 @@ impl MockCodexRuntime {
         self.state.lock().unwrap().started_threads.clone()
     }
 
+    pub fn recorded_turn_starts(&self) -> Vec<RecordedTurnStart> {
+        self.state.lock().unwrap().started_turns.clone()
+    }
+
     pub fn resumed_threads(&self) -> Vec<String> {
         self.state.lock().unwrap().resumed_threads.clone()
     }
@@ -122,6 +137,45 @@ impl Default for MockCodexRuntime {
 
 #[async_trait]
 impl CodexRuntime for MockCodexRuntime {
+    async fn list_models(&self) -> Result<Vec<ModelOption>, RuntimeError> {
+        Ok(vec![
+            ModelOption {
+                id: "gpt-6.2-sol".to_string(),
+                display_name: "GPT-6.2-Sol".to_string(),
+                is_default: true,
+                supported_reasoning_efforts: vec![
+                    "low".to_string(),
+                    "medium".to_string(),
+                    "high".to_string(),
+                    "xhigh".to_string(),
+                    "max".to_string(),
+                ],
+            },
+            ModelOption {
+                id: "gpt-6.2-astra".to_string(),
+                display_name: "GPT-6.2-Astra".to_string(),
+                is_default: false,
+                supported_reasoning_efforts: vec![
+                    "low".to_string(),
+                    "medium".to_string(),
+                    "high".to_string(),
+                    "xhigh".to_string(),
+                    "max".to_string(),
+                ],
+            },
+            ModelOption {
+                id: "gpt-5.3-codex".to_string(),
+                display_name: "GPT-5.3-Codex".to_string(),
+                is_default: false,
+                supported_reasoning_efforts: vec![
+                    "low".to_string(),
+                    "medium".to_string(),
+                    "high".to_string(),
+                ],
+            },
+        ])
+    }
+
     async fn start_thread(
         &self,
         workstream_id: &str,
@@ -175,6 +229,7 @@ impl CodexRuntime for MockCodexRuntime {
         agent_id: &str,
         thread_id: &str,
         prompt: &str,
+        options: TurnOptions,
     ) -> Result<String, RuntimeError> {
         let turn_id = format!("turn_mock_{}", self.next_seq());
         let user_item_id = format!("item_user_{}", self.next_seq());
@@ -185,6 +240,15 @@ impl CodexRuntime for MockCodexRuntime {
             if !state.loaded_threads.contains(thread_id) {
                 return Err(RuntimeError::ThreadNotLoaded);
             }
+
+            state.started_turns.push(RecordedTurnStart {
+                workstream_id: workstream_id.to_string(),
+                agent_id: agent_id.to_string(),
+                thread_id: thread_id.to_string(),
+                prompt: prompt.to_string(),
+                model: options.model,
+                effort: options.effort,
+            });
 
             let reply = format!("Mock reply to: {prompt}");
             let turn = ThreadTurn {

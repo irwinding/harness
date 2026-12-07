@@ -211,8 +211,8 @@ function WorkstreamThreadPage() {
               : null
         }
         onClearError={clearSendError}
-        onSubmit={async (prompt) => {
-          await sendPrompt(prompt);
+        onSubmit={async (request) => {
+          await sendPrompt(request);
         }}
       />
     </div>

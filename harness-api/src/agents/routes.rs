@@ -1,9 +1,9 @@
 use super::model::{
-    Agent, AgentDetail, AgentError, AgentName, CreateWorkerRequest, PromptText, StartTurnRequest,
-    StartTurnResponse,
+    Agent, AgentDetail, AgentError, AgentName, CreateWorkerRequest, ModelId, PromptText,
+    ReasoningEffort, StartTurnRequest, StartTurnResponse,
 };
 use super::service;
-use crate::runtime::ThreadHistory;
+use crate::runtime::{ModelOption, ThreadHistory, TurnOptions};
 use crate::state::AppState;
 use axum::{
     Json,
@@ -20,6 +20,11 @@ fn map_err(err: AgentError) -> (StatusCode, String) {
         AgentError::InvalidPrompt => (
             StatusCode::BAD_REQUEST,
             "prompt cannot be empty".to_string(),
+        ),
+        AgentError::InvalidModel => (StatusCode::BAD_REQUEST, "model cannot be empty".to_string()),
+        AgentError::InvalidEffort => (
+            StatusCode::BAD_REQUEST,
+            "effort cannot be empty".to_string(),
         ),
         AgentError::WorkstreamNotFound => {
             (StatusCode::NOT_FOUND, "workstream not found".to_string())
@@ -80,15 +85,43 @@ pub async fn get_one(
     Ok(Json(detail))
 }
 
+pub async fn list_models(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ModelOption>>, (StatusCode, String)> {
+    let models = service::list_models(state.runtime.as_ref())
+        .await
+        .map_err(map_err)?;
+    Ok(Json(models))
+}
+
 pub async fn start_turn(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(body): Json<StartTurnRequest>,
 ) -> Result<(StatusCode, Json<StartTurnResponse>), (StatusCode, String)> {
     let prompt = PromptText::parse(body.prompt).map_err(map_err)?;
-    let started = service::start_turn(&state.db, state.runtime.as_ref(), &id, prompt)
-        .await
-        .map_err(map_err)?;
+    let model = body
+        .model
+        .map(ModelId::parse)
+        .transpose()
+        .map_err(map_err)?
+        .map(ModelId::into_inner);
+    let effort = body
+        .effort
+        .map(ReasoningEffort::parse)
+        .transpose()
+        .map_err(map_err)?
+        .map(ReasoningEffort::into_inner);
+
+    let started = service::start_turn(
+        &state.db,
+        state.runtime.as_ref(),
+        &id,
+        prompt,
+        TurnOptions { model, effort },
+    )
+    .await
+    .map_err(map_err)?;
     Ok((StatusCode::ACCEPTED, Json(started)))
 }
 

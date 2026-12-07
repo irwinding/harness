@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 pub enum AgentError {
     InvalidName,
     InvalidPrompt,
+    InvalidModel,
+    InvalidEffort,
     WorkstreamNotFound,
     AgentNotFound,
     Forbidden,
@@ -79,9 +81,43 @@ pub struct CreateWorkerRequest {
     pub prompt: Option<String>,
 }
 
+pub struct ModelId(String);
+
+impl ModelId {
+    pub fn parse(raw: String) -> Result<Self, AgentError> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(AgentError::InvalidModel);
+        }
+        Ok(Self(trimmed.to_string()))
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+pub struct ReasoningEffort(String);
+
+impl ReasoningEffort {
+    pub fn parse(raw: String) -> Result<Self, AgentError> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(AgentError::InvalidEffort);
+        }
+        Ok(Self(trimmed.to_string()))
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
 #[derive(Deserialize)]
 pub struct StartTurnRequest {
     pub prompt: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -145,6 +181,23 @@ mod tests {
         assert!(matches!(
             PromptText::parse("  \t\n ".to_string()),
             Err(AgentError::InvalidPrompt)
+        ));
+    }
+
+    #[test]
+    fn model_id_and_effort_trim_valid_and_reject_blank() {
+        let model = ModelId::parse("  gpt-6.2-sol ".to_string()).unwrap();
+        assert_eq!(model.into_inner(), "gpt-6.2-sol");
+        assert!(matches!(
+            ModelId::parse("   ".to_string()),
+            Err(AgentError::InvalidModel)
+        ));
+
+        let effort = ReasoningEffort::parse(" high ".to_string()).unwrap();
+        assert_eq!(effort.into_inner(), "high");
+        assert!(matches!(
+            ReasoningEffort::parse("".to_string()),
+            Err(AgentError::InvalidEffort)
         ));
     }
 
