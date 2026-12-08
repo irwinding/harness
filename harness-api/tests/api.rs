@@ -126,16 +126,23 @@ async fn create_list_and_get_workstream() {
     assert!(created["orchestrator"]["thread_id"].as_str().is_some());
 
     // Orchestrator thread was started with workspace-write sandbox derived from DB RBAC,
-    // spawn_worker dynamic tool, and live model routing instructions.
+    // lean workstream developerInstructions, and spawn_worker dynamic tool carrying live models.
     let starts = app.mock_runtime.recorded_thread_starts();
     assert_eq!(starts.len(), 1);
     assert_eq!(starts[0].config.sandbox, SandboxMode::WorkspaceWrite);
     assert_eq!(starts[0].config.approval_policy, "on-request");
     assert_eq!(starts[0].config.dynamic_tools.len(), 1);
-    assert_eq!(starts[0].config.dynamic_tools[0].name, "spawn_worker");
+    let spawn_tool = &starts[0].config.dynamic_tools[0];
+    assert_eq!(spawn_tool.name, "spawn_worker");
+    assert!(spawn_tool.description.contains("quick lookups"));
+    assert_eq!(
+        spawn_tool.input_schema["properties"]["model"]["enum"],
+        json!(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-5.3-codex"])
+    );
     let instructions = starts[0].config.developer_instructions.as_deref().unwrap();
-    assert!(instructions.contains("gpt-6.2-sol"));
-    assert!(instructions.contains("spawn_worker"));
+    assert!(instructions.contains(ws_id));
+    assert!(!instructions.contains("spawn_worker"));
+    assert!(!instructions.contains("gpt-6.2-sol"));
 
     let (status, list_body) = app.request("GET", "/workstreams", None).await;
     assert_eq!(status, StatusCode::OK);

@@ -58,10 +58,9 @@ pub async fn start_turn(
             &agent.workstream_id,
             &shared_workspace_path,
             ws.repo_path.as_deref(),
-            &models,
         );
         ThreadStartConfig::for_agent(cwd, writable_roots, &permissions, Some(dev_instructions))
-            .with_dynamic_tools(vec![tools::spawn_worker_tool_spec()])
+            .with_dynamic_tools(vec![tools::spawn_worker_tool_spec(&models)])
     } else {
         ThreadStartConfig::for_agent(cwd, writable_roots, &permissions, None)
     };

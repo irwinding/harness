@@ -145,30 +145,6 @@ pub fn resolve_worker_turn_options(
     }
 }
 
-/// Format live available models for injection into orchestrator developer instructions.
-/// Returns `None` when no models are available so callers can omit the section gracefully.
-pub fn format_available_models_section(models: &[ModelOption]) -> Option<String> {
-    if models.is_empty() {
-        return None;
-    }
-
-    let mut lines = Vec::with_capacity(models.len() + 1);
-    lines.push("Available worker models:".to_string());
-    for m in models {
-        let default_tag = if m.is_default { " [default]" } else { "" };
-        let efforts = if m.supported_reasoning_efforts.is_empty() {
-            "default".to_string()
-        } else {
-            m.supported_reasoning_efforts.join(", ")
-        };
-        lines.push(format!(
-            "- `{}` ({}{}) — supported efforts: {}",
-            m.id, m.display_name, default_tag, efforts
-        ));
-    }
-    Some(lines.join("\n"))
-}
-
 pub struct ModelId(String);
 
 impl ModelId {
@@ -354,15 +330,5 @@ mod tests {
         // Empty model list safely resolves everything to None
         let empty = resolve_worker_turn_options(Some("gpt-6.2-sol"), Some("high"), &[]);
         assert_eq!(empty, TurnOptions::default());
-    }
-
-    #[test]
-    fn formats_available_models_section() {
-        assert_eq!(format_available_models_section(&[]), None);
-
-        let section = format_available_models_section(&sample_models()).unwrap();
-        assert!(section.contains("`gpt-6.2-sol` (GPT-6.2-Sol [default])"));
-        assert!(section.contains("`gpt-5.3-codex` (GPT-5.3-Codex)"));
-        assert!(section.contains("low, medium, high, xhigh"));
     }
 }

@@ -3,7 +3,7 @@ use super::repo;
 use super::service;
 use crate::runtime::{
     CodexRuntime, DynamicToolCallRequest, DynamicToolCallResponse, DynamicToolHandler,
-    DynamicToolSpec,
+    DynamicToolSpec, ModelOption,
 };
 use async_trait::async_trait;
 use rusqlite::Connection;
@@ -18,10 +18,43 @@ pub struct SpawnWorkerToolArgs {
     pub effort: Option<String>,
 }
 
-pub fn spawn_worker_tool_spec() -> DynamicToolSpec {
+pub fn spawn_worker_tool_spec(models: &[ModelOption]) -> DynamicToolSpec {
+    let model_property = if models.is_empty() {
+        serde_json::json!({
+            "type": "string",
+            "description": "Optional model ID to use based on task complexity."
+        })
+    } else {
+        let model_ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        let summaries: Vec<String> = models
+            .iter()
+            .map(|m| {
+                let default_prefix = if m.is_default { "default; " } else { "" };
+                let efforts = if m.supported_reasoning_efforts.is_empty() {
+                    "default".to_string()
+                } else {
+                    m.supported_reasoning_efforts.join(", ")
+                };
+                format!("{} ({}efforts: {})", m.id, default_prefix, efforts)
+            })
+            .collect();
+        serde_json::json!({
+            "type": "string",
+            "enum": model_ids,
+            "description": format!(
+                "Optional model ID based on task complexity. Available models: {}.",
+                summaries.join("; ")
+            )
+        })
+    };
+
     DynamicToolSpec::function(
         "spawn_worker",
-        "Spawn a read-only worker agent in the current workstream to run a focused sub-task in parallel. Choose `model` and `effort` based on task complexity.",
+        "Spawn a read-only worker agent in the current workstream to run a focused sub-task in parallel. \
+         Route model and reasoning effort by complexity: \
+         quick lookups/searches/simple checks -> faster/lighter model + low or medium effort; \
+         standard scoped implementation or analysis -> default/mid model + medium or high effort; \
+         complex debugging/multi-file reasoning/architecture -> strongest model + high or xhigh effort.",
         serde_json::json!({
             "type": "object",
             "properties": {
@@ -33,13 +66,10 @@ pub fn spawn_worker_tool_spec() -> DynamicToolSpec {
                     "type": "string",
                     "description": "Focused task prompt for the worker to execute"
                 },
-                "model": {
-                    "type": "string",
-                    "description": "Optional model ID to use based on task complexity"
-                },
+                "model": model_property,
                 "effort": {
                     "type": "string",
-                    "description": "Optional reasoning effort level (e.g. low, medium, high, xhigh)"
+                    "description": "Optional reasoning effort level supported by the chosen model (e.g. low, medium, high, xhigh)"
                 }
             },
             "required": ["name", "prompt"]
@@ -141,15 +171,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builds_spawn_worker_tool_spec() {
-        let spec = spawn_worker_tool_spec();
+    fn builds_spawn_worker_tool_spec_without_models() {
+        let spec = spawn_worker_tool_spec(&[]);
         assert_eq!(spec.tool_type, "function");
         assert_eq!(spec.name, "spawn_worker");
+        assert!(spec.description.contains("quick lookups"));
         assert_eq!(
             spec.input_schema["required"],
             serde_json::json!(["name", "prompt"])
         );
-        assert!(spec.input_schema["properties"].get("model").is_some());
+        assert!(
+            spec.input_schema["properties"]["model"]
+                .get("enum")
+                .is_none()
+        );
         assert!(spec.input_schema["properties"].get("effort").is_some());
+    }
+
+    #[test]
+    fn builds_spawn_worker_tool_spec_with_live_model_enum_and_efforts() {
+        let models = vec![
+            ModelOption {
+                id: "gpt-6.2-sol".to_string(),
+                display_name: "GPT-6.2-Sol".to_string(),
+                is_default: true,
+                supported_reasoning_efforts: vec![
+                    "low".to_string(),
+                    "medium".to_string(),
+                    "high".to_string(),
+                    "xhigh".to_string(),
+                ],
+            },
+            ModelOption {
+                id: "gpt-5.3-codex".to_string(),
+                display_name: "GPT-5.3-Codex".to_string(),
+                is_default: false,
+                supported_reasoning_efforts: vec![
+                    "low".to_string(),
+                    "medium".to_string(),
+                    "high".to_string(),
+                ],
+            },
+        ];
+
+        let spec = spawn_worker_tool_spec(&models);
+        let model_prop = &spec.input_schema["properties"]["model"];
+        assert_eq!(
+            model_prop["enum"],
+            serde_json::json!(["gpt-6.2-sol", "gpt-5.3-codex"])
+        );
+        let desc = model_prop["description"].as_str().unwrap();
+        assert!(desc.contains("gpt-6.2-sol (default; efforts: low, medium, high, xhigh)"));
+        assert!(desc.contains("gpt-5.3-codex (efforts: low, medium, high)"));
     }
 }
