@@ -1,12 +1,13 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowUp, ChevronDown, Loader2 } from "lucide-react";
+import { AlertCircle, ArrowUp, Folder, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
   modelsQueryOptions,
   type StartAgentTurnRequest,
 } from "@/features/agents/api";
+import { ModelEffortPicker } from "@/features/thread/model-effort-picker";
 import { cn } from "@/lib/utils";
 
 const MODEL_STORAGE_KEY = "harness.selectedModel";
@@ -28,19 +29,20 @@ function writeStoredValue(key: string, value: string): void {
   }
 }
 
-function formatEffortLabel(effort: string): string {
-  switch (effort.toLowerCase()) {
-    case "xhigh":
-      return "Extra High";
-    default:
-      return effort.charAt(0).toUpperCase() + effort.slice(1);
+function getFolderBasename(repoPath: string): string {
+  const trimmed = repoPath.replace(/\/+$/, "");
+  if (!trimmed) {
+    return "/";
   }
+  const lastSlash = trimmed.lastIndexOf("/");
+  return lastSlash >= 0 ? trimmed.slice(lastSlash + 1) : trimmed;
 }
 
 export interface PromptComposerProps {
   disabled?: boolean;
   isRunning?: boolean;
   error?: string | null;
+  repoPath?: string | null;
   onClearError?: () => void;
   onSubmit: (request: StartAgentTurnRequest) => Promise<void>;
 }
@@ -49,6 +51,7 @@ export function PromptComposer({
   disabled = false,
   isRunning = false,
   error = null,
+  repoPath = null,
   onClearError,
   onSubmit,
 }: PromptComposerProps) {
@@ -98,6 +101,7 @@ export function PromptComposer({
     }
   }, [activeEffort, selectedEffort]);
 
+  const anchoredFolderName = repoPath ? getFolderBasename(repoPath) : null;
   const isDisabled = disabled || isRunning;
   const canSubmit = !isDisabled && value.trim().length > 0;
 
@@ -193,62 +197,26 @@ export function PromptComposer({
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {models.length > 0 && activeModel && (
-              <div className="relative inline-flex items-center">
-                <select
-                  aria-label="Model"
-                  value={activeModel.id}
-                  disabled={isDisabled}
-                  onChange={(e) => handleModelChange(e.target.value)}
-                  className="h-6 appearance-none rounded-md bg-transparent pl-2 pr-6 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-                >
-                  {models.map((model) => (
-                    <option
-                      key={model.id}
-                      value={model.id}
-                      className="bg-popover text-popover-foreground"
-                    >
-                      {model.display_name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute right-1.5 size-3 text-muted-foreground"
-                />
-              </div>
+              <ModelEffortPicker
+                models={models}
+                activeModel={activeModel}
+                activeEffort={activeEffort}
+                disabled={isDisabled}
+                onSelectModel={handleModelChange}
+                onSelectEffort={handleEffortChange}
+              />
             )}
 
-            {supportedEfforts.length > 0 && activeEffort && (
-              <div className="relative inline-flex items-center">
-                <select
-                  aria-label="Reasoning effort"
-                  value={activeEffort}
-                  disabled={isDisabled}
-                  onChange={(e) => handleEffortChange(e.target.value)}
-                  className="h-6 appearance-none rounded-md bg-transparent pl-2 pr-6 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-                >
-                  {supportedEfforts.map((effort) => (
-                    <option
-                      key={effort}
-                      value={effort}
-                      className="bg-popover text-popover-foreground"
-                    >
-                      {formatEffortLabel(effort)}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute right-1.5 size-3 text-muted-foreground"
-                />
-              </div>
+            {repoPath && anchoredFolderName && (
+              <span
+                data-slot="workspace-folder-badge"
+                title={repoPath}
+                className="inline-flex h-6 max-w-[14rem] shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted/60 px-2 text-[11px] font-medium text-muted-foreground"
+              >
+                <Folder className="size-3 shrink-0" />
+                <span className="truncate">{anchoredFolderName}</span>
+              </span>
             )}
-
-            <span className="text-[11px] text-muted-foreground/80 pl-1">
-              {isRunning
-                ? "Waiting for current turn to finish"
-                : "Enter to send · Shift+Enter for newline"}
-            </span>
           </div>
 
           <Button
