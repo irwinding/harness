@@ -172,7 +172,7 @@ async fn create_workstream_rejects_blank_name() {
 #[tokio::test]
 async fn spawn_worker_via_dynamic_tool_routes_model_effort_and_enforces_rbac() {
     let app = TestApp::new();
-    let handler = agents::service::SpawnWorkerToolHandler::new(app.state.db.clone());
+    let handler = agents::tools::SpawnWorkerToolHandler::new(app.state.db.clone());
 
     let (_, ws_body) = app
         .request(
@@ -373,7 +373,7 @@ async fn spawn_worker_via_dynamic_tool_routes_model_effort_and_enforces_rbac() {
 #[tokio::test]
 async fn spawn_worker_dynamic_tool_fails_when_rbac_permission_revoked() {
     let app = TestApp::new();
-    let handler = agents::service::SpawnWorkerToolHandler::new(app.state.db.clone());
+    let handler = agents::tools::SpawnWorkerToolHandler::new(app.state.db.clone());
 
     let (_, ws_body) = app
         .request(
@@ -1091,7 +1091,7 @@ async fn create_workstreams_anchored_to_existing_directory_and_validate_paths() 
     assert_eq!(starts[1].config.writable_roots, vec![ws2_canonical_space]);
 
     // 3. Spawning a read-only worker on an anchored workstream uses repo_path as cwd with no writable_roots or dynamicTools
-    let handler = agents::service::SpawnWorkerToolHandler::new(app.state.db.clone());
+    let handler = agents::tools::SpawnWorkerToolHandler::new(app.state.db.clone());
     let orch1_thread_id = created_1["orchestrator"]["thread_id"].as_str().unwrap();
     let resp = handler
         .handle(

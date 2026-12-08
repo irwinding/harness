@@ -1,4 +1,4 @@
-use crate::runtime::{DynamicToolSpec, ModelOption, TurnOptions};
+use crate::runtime::{ModelOption, TurnOptions};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug)]
@@ -76,14 +76,6 @@ impl PromptText {
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct SpawnWorkerToolArgs {
-    pub name: String,
-    pub prompt: String,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct SpawnWorkerResult {
     pub id: String,
@@ -117,35 +109,6 @@ impl SpawnedWorker {
             effort: self.effort,
         }
     }
-}
-
-pub fn spawn_worker_tool_spec() -> DynamicToolSpec {
-    DynamicToolSpec::function(
-        "spawn_worker",
-        "Spawn a read-only worker agent in the current workstream to run a focused sub-task in parallel. Choose `model` and `effort` based on task complexity.",
-        serde_json::json!({
-            "type": "object",
-            "properties": {
-                "name": {
-                    "type": "string",
-                    "description": "Short descriptive name for the worker"
-                },
-                "prompt": {
-                    "type": "string",
-                    "description": "Focused task prompt for the worker to execute"
-                },
-                "model": {
-                    "type": "string",
-                    "description": "Optional model ID to use based on task complexity"
-                },
-                "effort": {
-                    "type": "string",
-                    "description": "Optional reasoning effort level (e.g. low, medium, high, xhigh)"
-                }
-            },
-            "required": ["name", "prompt"]
-        }),
-    )
 }
 
 /// Validate and resolve a requested worker `model` and reasoning `effort` against the live
@@ -394,22 +357,12 @@ mod tests {
     }
 
     #[test]
-    fn formats_available_models_section_and_builds_tool_spec() {
+    fn formats_available_models_section() {
         assert_eq!(format_available_models_section(&[]), None);
 
         let section = format_available_models_section(&sample_models()).unwrap();
         assert!(section.contains("`gpt-6.2-sol` (GPT-6.2-Sol [default])"));
         assert!(section.contains("`gpt-5.3-codex` (GPT-5.3-Codex)"));
         assert!(section.contains("low, medium, high, xhigh"));
-
-        let spec = spawn_worker_tool_spec();
-        assert_eq!(spec.tool_type, "function");
-        assert_eq!(spec.name, "spawn_worker");
-        assert_eq!(
-            spec.input_schema["required"],
-            serde_json::json!(["name", "prompt"])
-        );
-        assert!(spec.input_schema["properties"].get("model").is_some());
-        assert!(spec.input_schema["properties"].get("effort").is_some());
     }
 }

@@ -35,7 +35,7 @@ async fn main() {
     );
 
     let db = Arc::new(Mutex::new(conn));
-    let tool_handler = Arc::new(agents::service::SpawnWorkerToolHandler::new(db.clone()));
+    let tool_handler = Arc::new(agents::tools::SpawnWorkerToolHandler::new(db.clone()));
     let runtime: Arc<dyn CodexRuntime> = ProcessCodexRuntime::new(db.clone(), tool_handler);
 
     let state = AppState {

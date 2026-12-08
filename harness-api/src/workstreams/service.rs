@@ -4,8 +4,9 @@ use super::model::{
 };
 use super::repo;
 use crate::agents::{
-    model::{Agent, AgentStatus, format_available_models_section, spawn_worker_tool_spec},
+    model::{Agent, AgentStatus, format_available_models_section},
     repo as agents_repo,
+    tools::spawn_worker_tool_spec,
 };
 use crate::runtime::{CodexRuntime, ModelOption, RuntimeError, ThreadStartConfig};
 use crate::shared;

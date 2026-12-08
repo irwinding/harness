@@ -2,6 +2,19 @@
 
 Domain path: `harness-api/src/agents/`
 
+```text
+harness-api/src/agents/
+├── mod.rs                   # Module exports + router
+├── model.rs                 # Domain entities, Value Objects, AgentError, model-routing policy
+├── repo.rs                  # Persistence adapter (SQLite only)
+├── routes.rs                # Inbound HTTP adapter (Axum)
+├── tools.rs                 # Inbound Codex dynamic tool adapter (`SpawnWorkerToolHandler`, `spawn_worker_tool_spec`)
+└── service/
+    ├── mod.rs               # Agent lookups (`list_by_workstream`, `get_agent_detail`, `list_models`) + re-exports
+    ├── conversation.rs      # `start_turn`, `get_agent_thread`
+    └── workers.rs           # `spawn_worker`, `spawn_worker_with_runtime`
+```
+
 ## Invariants
 
 - **Validated inputs:** Every worker name must pass `AgentName::parse` and every prompt must pass `PromptText::parse` (trimmed, non-empty).
