@@ -86,14 +86,14 @@ export function CreateWorkstreamDialog({
       setValidationError("Workstream name cannot be empty.");
       return;
     }
+    const trimmedPath = repoPath.trim();
+    if (!trimmedPath) {
+      setValidationError("Folder path cannot be empty.");
+      return;
+    }
     setValidationError(null);
     pickMutation.reset();
-    const trimmedPath = repoPath.trim();
-    mutation.mutate(
-      trimmedPath
-        ? { name: trimmedName, repo_path: trimmedPath }
-        : { name: trimmedName }
-    );
+    mutation.mutate({ name: trimmedName, repo_path: trimmedPath });
   }
 
   const activeError = mutation.error ?? pickMutation.error;
@@ -146,10 +146,13 @@ export function CreateWorkstreamDialog({
                 <Input
                   id="workstream-folder"
                   name="repo_path"
-                  placeholder="/path/to/repo (optional)"
+                  placeholder="/path/to/repo"
                   value={repoPath}
                   onChange={(event) => {
                     setRepoPath(event.target.value);
+                    if (validationError) {
+                      setValidationError(null);
+                    }
                     if (mutation.isError) {
                       mutation.reset();
                     }

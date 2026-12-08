@@ -30,7 +30,7 @@ export interface Agent {
 
 export interface CreateWorkstreamRequest {
   name: string;
-  repo_path?: string;
+  repo_path: string;
 }
 
 export interface PickDirectoryResponse {

@@ -57,13 +57,14 @@ impl WorkstreamName {
 pub struct RepoPath(String);
 
 impl RepoPath {
-    pub fn parse_optional(raw: Option<String>) -> Result<Option<Self>, WorkstreamError> {
-        let Some(raw) = raw else {
-            return Ok(None);
-        };
+    pub fn parse(raw: Option<String>) -> Result<Self, WorkstreamError> {
+        let raw = raw
+            .ok_or_else(|| WorkstreamError::InvalidRepoPath("repo_path is required".to_string()))?;
         let trimmed = raw.trim();
         if trimmed.is_empty() {
-            return Ok(None);
+            return Err(WorkstreamError::InvalidRepoPath(
+                "repo_path cannot be empty".to_string(),
+            ));
         }
 
         let canonical = std::fs::canonicalize(trimmed).map_err(|_| {
@@ -76,7 +77,7 @@ impl RepoPath {
             )));
         }
 
-        Ok(Some(Self(canonical.to_string_lossy().into_owned())))
+        Ok(Self(canonical.to_string_lossy().into_owned()))
     }
 
     pub fn into_inner(self) -> String {
@@ -256,16 +257,19 @@ mod tests {
     }
 
     #[test]
-    fn repo_path_accepts_none_and_blank() {
-        assert_eq!(RepoPath::parse_optional(None).unwrap(), None);
-        assert_eq!(
-            RepoPath::parse_optional(Some("".to_string())).unwrap(),
-            None
-        );
-        assert_eq!(
-            RepoPath::parse_optional(Some("   \t\n ".to_string())).unwrap(),
-            None
-        );
+    fn repo_path_rejects_none_and_blank() {
+        assert!(matches!(
+            RepoPath::parse(None),
+            Err(WorkstreamError::InvalidRepoPath(_))
+        ));
+        assert!(matches!(
+            RepoPath::parse(Some("".to_string())),
+            Err(WorkstreamError::InvalidRepoPath(_))
+        ));
+        assert!(matches!(
+            RepoPath::parse(Some("   \t\n ".to_string())),
+            Err(WorkstreamError::InvalidRepoPath(_))
+        ));
     }
 
     #[test]
@@ -277,7 +281,7 @@ mod tests {
         std::fs::create_dir_all(&temp_dir).unwrap();
 
         let raw = format!("  {}  ", temp_dir.display());
-        let parsed = RepoPath::parse_optional(Some(raw)).unwrap().unwrap();
+        let parsed = RepoPath::parse(Some(raw)).unwrap();
         let expected = std::fs::canonicalize(&temp_dir)
             .unwrap()
             .to_string_lossy()
@@ -297,11 +301,11 @@ mod tests {
         let missing_path = temp_dir.join("does-not-exist");
 
         assert!(matches!(
-            RepoPath::parse_optional(Some(missing_path.to_string_lossy().into_owned())),
+            RepoPath::parse(Some(missing_path.to_string_lossy().into_owned())),
             Err(WorkstreamError::InvalidRepoPath(_))
         ));
         assert!(matches!(
-            RepoPath::parse_optional(Some(file_path.to_string_lossy().into_owned())),
+            RepoPath::parse(Some(file_path.to_string_lossy().into_owned())),
             Err(WorkstreamError::InvalidRepoPath(_))
         ));
 

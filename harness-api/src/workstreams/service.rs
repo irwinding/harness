@@ -64,7 +64,7 @@ pub fn create_workstream(
     conn: &mut Connection,
     workspaces_dir: &Path,
     name: WorkstreamName,
-    repo_path: Option<RepoPath>,
+    repo_path: RepoPath,
 ) -> Result<CreateWorkstreamResponse, WorkstreamError> {
     let ws_id = shared::new_id();
     let orch_id = shared::new_id();
@@ -77,7 +77,7 @@ pub fn create_workstream(
         id: ws_id.clone(),
         name: name.into_inner(),
         workspace_path: workspace_path.clone(),
-        repo_path: repo_path.map(RepoPath::into_inner),
+        repo_path: Some(repo_path.into_inner()),
         status: WorkstreamStatus::Active,
         created_at: now.clone(),
         updated_at: now.clone(),
@@ -111,7 +111,7 @@ pub async fn create_workstream_with_runtime(
     runtime: &dyn CodexRuntime,
     workspaces_dir: &Path,
     name: WorkstreamName,
-    repo_path: Option<RepoPath>,
+    repo_path: RepoPath,
 ) -> Result<CreateWorkstreamResponse, WorkstreamError> {
     let (mut created, permissions) = {
         let mut conn = db.lock().unwrap();

@@ -44,7 +44,7 @@ pub async fn create(
     Json(body): Json<CreateWorkstreamRequest>,
 ) -> Result<(StatusCode, Json<CreateWorkstreamResponse>), (StatusCode, String)> {
     let name = WorkstreamName::parse(body.name).map_err(map_err)?;
-    let repo_path = RepoPath::parse_optional(body.repo_path).map_err(map_err)?;
+    let repo_path = RepoPath::parse(body.repo_path).map_err(map_err)?;
     let created = service::create_workstream_with_runtime(
         &state.db,
         state.runtime.as_ref(),

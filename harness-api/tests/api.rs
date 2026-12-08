@@ -23,6 +23,7 @@ struct TestApp {
     state: AppState,
     mock_runtime: Arc<MockCodexRuntime>,
     temp_dir: PathBuf,
+    repo_dir: PathBuf,
 }
 
 impl TestApp {
@@ -35,8 +36,10 @@ impl TestApp {
 
         let workspaces_dir = temp_dir.join("workspaces");
         let tickets_dir = temp_dir.join("tickets");
+        let repo_dir = temp_dir.join("repo");
         std::fs::create_dir_all(&workspaces_dir).expect("create temp workspaces dir");
         std::fs::create_dir_all(&tickets_dir).expect("create temp tickets dir");
+        std::fs::create_dir_all(&repo_dir).expect("create temp repo dir");
 
         let mock_runtime = Arc::new(MockCodexRuntime::new());
         let state = AppState {
@@ -57,7 +60,12 @@ impl TestApp {
             state,
             mock_runtime,
             temp_dir,
+            repo_dir,
         }
+    }
+
+    fn repo_path(&self) -> String {
+        self.repo_dir.to_string_lossy().into_owned()
     }
 
     async fn request(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, String) {
@@ -98,7 +106,7 @@ async fn create_list_and_get_workstream() {
         .request(
             "POST",
             "/workstreams",
-            Some(json!({ "name": "  Investigate auth bug  " })),
+            Some(json!({ "name": "  Investigate auth bug  ", "repo_path": app.repo_path() })),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED);
@@ -146,7 +154,11 @@ async fn create_workstream_rejects_blank_name() {
     let app = TestApp::new();
 
     let (status, _) = app
-        .request("POST", "/workstreams", Some(json!({ "name": "   " })))
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({ "name": "   ", "repo_path": app.repo_path() })),
+        )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
@@ -156,7 +168,11 @@ async fn spawn_worker_and_resolve_rbac_permissions() {
     let app = TestApp::new();
 
     let (_, ws_body) = app
-        .request("POST", "/workstreams", Some(json!({ "name": "Audit API" })))
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({ "name": "Audit API", "repo_path": app.repo_path() })),
+        )
         .await;
     let created: Value = serde_json::from_str(&ws_body).unwrap();
     let ws_id = created["workstream"]["id"].as_str().unwrap();
@@ -262,7 +278,7 @@ async fn spawn_worker_returns_403_when_rbac_permission_revoked() {
         .request(
             "POST",
             "/workstreams",
-            Some(json!({ "name": "Restricted" })),
+            Some(json!({ "name": "Restricted", "repo_path": app.repo_path() })),
         )
         .await;
     let created: Value = serde_json::from_str(&ws_body).unwrap();
@@ -293,7 +309,11 @@ async fn agent_turns_conflict_lazy_resume_and_thread_history() {
     let app = TestApp::new();
 
     let (_, ws_body) = app
-        .request("POST", "/workstreams", Some(json!({ "name": "Turn test" })))
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({ "name": "Turn test", "repo_path": app.repo_path() })),
+        )
         .await;
     let created: Value = serde_json::from_str(&ws_body).unwrap();
     let orch_id = created["orchestrator"]["id"].as_str().unwrap();
@@ -396,7 +416,7 @@ async fn approval_resolution_and_sse_streaming() {
         .request(
             "POST",
             "/workstreams",
-            Some(json!({ "name": "Approval SSE" })),
+            Some(json!({ "name": "Approval SSE", "repo_path": app.repo_path() })),
         )
         .await;
     let created: Value = serde_json::from_str(&ws_body).unwrap();
@@ -664,7 +684,7 @@ async fn patch_workstream_renames_and_validates() {
         .request(
             "POST",
             "/workstreams",
-            Some(json!({ "name": "Initial stream" })),
+            Some(json!({ "name": "Initial stream", "repo_path": app.repo_path() })),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED);
@@ -725,14 +745,22 @@ async fn patch_workstream_archives_and_filters_list() {
     let app = TestApp::new();
 
     let (_, body_a) = app
-        .request("POST", "/workstreams", Some(json!({ "name": "Stream A" })))
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({ "name": "Stream A", "repo_path": app.repo_path() })),
+        )
         .await;
     let created_a: Value = serde_json::from_str(&body_a).unwrap();
     let ws_a = created_a["workstream"]["id"].as_str().unwrap();
     let workspace_a = created_a["workstream"]["workspace_path"].as_str().unwrap();
 
     let (_, body_b) = app
-        .request("POST", "/workstreams", Some(json!({ "name": "Stream B" })))
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({ "name": "Stream B", "repo_path": app.repo_path() })),
+        )
         .await;
     let created_b: Value = serde_json::from_str(&body_b).unwrap();
     let ws_b = created_b["workstream"]["id"].as_str().unwrap();
@@ -815,7 +843,7 @@ async fn list_models_and_forward_model_and_effort_on_start_turn() {
         .request(
             "POST",
             "/workstreams",
-            Some(json!({ "name": "Model test" })),
+            Some(json!({ "name": "Model test", "repo_path": app.repo_path() })),
         )
         .await;
     let created: Value = serde_json::from_str(&ws_body).unwrap();
@@ -964,32 +992,29 @@ async fn create_workstreams_anchored_to_existing_directory_and_validate_paths() 
     assert_eq!(starts[2].config.sandbox, SandboxMode::ReadOnly);
     assert!(starts[2].config.writable_roots.is_empty());
 
-    // 4. Whitespace-only repo_path leaves repo_path as null and uses Shared File Space as cwd
-    let (status, body) = app
+    // 4. Missing or blank repo_path is rejected with 400 Bad Request
+    let (status, _) = app
         .request(
             "POST",
             "/workstreams",
             Some(json!({
-                "name": "Scratchpad only",
+                "name": "Missing repo_path field"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({
+                "name": "Blank repo_path",
                 "repo_path": "   "
             })),
         )
         .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let created_3: Value = serde_json::from_str(&body).unwrap();
-    let scratchpad_id = created_3["workstream"]["id"].as_str().unwrap();
-    let expected_scratchpad = app
-        .state
-        .workspaces_dir
-        .join(scratchpad_id)
-        .to_string_lossy()
-        .into_owned();
-    assert_eq!(
-        created_3["workstream"]["workspace_path"],
-        expected_scratchpad
-    );
-    assert!(created_3["workstream"]["repo_path"].is_null());
-    assert!(std::path::Path::new(&expected_scratchpad).is_dir());
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 
     // 5. Reject non-existent path with 400 Bad Request
     let missing_path = app.temp_dir.join("does-not-exist");
