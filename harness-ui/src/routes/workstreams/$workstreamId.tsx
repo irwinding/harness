@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { AlertCircle, Folder, MessageSquare, RefreshCw } from "lucide-react";
+import { AlertCircle, MessageSquare, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ApprovalRequestCard } from "@/features/thread/approval-request-card";
@@ -15,23 +15,11 @@ export const Route = createFileRoute("/workstreams/$workstreamId")({
   component: WorkstreamThreadPage,
 });
 
-function getFolderBasename(repoPath: string): string {
-  const trimmed = repoPath.replace(/\/+$/, "");
-  if (!trimmed) {
-    return "/";
-  }
-  const lastSlash = trimmed.lastIndexOf("/");
-  return lastSlash >= 0 ? trimmed.slice(lastSlash + 1) : trimmed;
-}
-
 function WorkstreamThreadPage() {
   const { workstreamId } = Route.useParams();
 
   const workstreamsQuery = useQuery(workstreamsQueryOptions());
   const workstream = workstreamsQuery.data?.find((w) => w.id === workstreamId);
-  const anchoredFolderName = workstream?.repo_path
-    ? getFolderBasename(workstream.repo_path)
-    : null;
 
   const {
     orchestrator,
@@ -83,17 +71,6 @@ function WorkstreamThreadPage() {
             <h1 className="truncate text-base font-semibold tracking-tight text-foreground">
               Workstream
             </h1>
-          )}
-
-          {anchoredFolderName && workstream?.repo_path && (
-            <span
-              data-slot="workspace-folder-badge"
-              title={workstream.repo_path}
-              className="inline-flex max-w-[14rem] shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-muted-foreground"
-            >
-              <Folder className="size-3 shrink-0" />
-              <span className="truncate">{anchoredFolderName}</span>
-            </span>
           )}
 
           {isRunning && (
@@ -226,6 +203,7 @@ function WorkstreamThreadPage() {
       <PromptComposer
         disabled={!orchestrator || Boolean(loadError)}
         isRunning={isRunning}
+        repoPath={workstream?.repo_path ?? null}
         error={
           sendError instanceof Error
             ? sendError.message
