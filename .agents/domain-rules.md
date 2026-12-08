@@ -5,10 +5,11 @@ Every backend feature domain lives under `harness-api/src/<domain>/` with strict
 ```text
 src/<domain>/
 ├── mod.rs      # declares submodules + exports `pub fn router() -> Router<AppState>`
-├── model.rs    # domain structs, DTOs, domain Error enum, validated Value Objects
+├── model.rs    # domain structs, DTOs, domain Error enum, validated Value Objects, pure policies
 ├── repo.rs     # SQLite queries only
-├── service.rs  # domain orchestration (IDs, filesystem, calling repo)
-└── routes.rs   # axum HTTP handlers (parse Value Objects, lock DB, map errors to StatusCode)
+├── service.rs  # (or `service/{mod.rs, ...}`) domain orchestration (IDs, filesystem, calling repo/runtime)
+├── routes.rs   # inbound axum HTTP handlers (parse Value Objects, lock DB, map errors to StatusCode)
+└── tools.rs    # optional inbound Codex dynamic tool adapter (tool spec/DTOs + DynamicToolHandler)
 ```
 
 ## Rules (enforced by `scripts/lint-arch.sh` and `make lint`)

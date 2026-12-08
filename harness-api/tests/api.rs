@@ -6,7 +6,8 @@ use axum::{
 use harness_api::{
     agents, db,
     runtime::{
-        ApprovalDecisionKind, ApprovalKind, MockApprovalRequest, MockCodexRuntime, SandboxMode,
+        ApprovalDecisionKind, ApprovalKind, DynamicToolCallRequest, DynamicToolHandler,
+        MockApprovalRequest, MockCodexRuntime, SandboxMode,
     },
     shared,
     state::AppState,
@@ -124,12 +125,24 @@ async fn create_list_and_get_workstream() {
     assert_eq!(created["orchestrator"]["status"], "idle");
     assert!(created["orchestrator"]["thread_id"].as_str().is_some());
 
-    // Orchestrator thread was started with workspace-write sandbox derived from DB RBAC
+    // Orchestrator thread was started with workspace-write sandbox derived from DB RBAC,
+    // lean workstream developerInstructions, and spawn_worker dynamic tool carrying live models.
     let starts = app.mock_runtime.recorded_thread_starts();
     assert_eq!(starts.len(), 1);
     assert_eq!(starts[0].config.sandbox, SandboxMode::WorkspaceWrite);
     assert_eq!(starts[0].config.approval_policy, "on-request");
-    assert!(starts[0].config.developer_instructions.is_some());
+    assert_eq!(starts[0].config.dynamic_tools.len(), 1);
+    let spawn_tool = &starts[0].config.dynamic_tools[0];
+    assert_eq!(spawn_tool.name, "spawn_worker");
+    assert!(spawn_tool.description.contains("quick lookups"));
+    assert_eq!(
+        spawn_tool.input_schema["properties"]["model"]["enum"],
+        json!(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-5.3-codex"])
+    );
+    let instructions = starts[0].config.developer_instructions.as_deref().unwrap();
+    assert!(instructions.contains(ws_id));
+    assert!(!instructions.contains("spawn_worker"));
+    assert!(!instructions.contains("gpt-6.2-sol"));
 
     let (status, list_body) = app.request("GET", "/workstreams", None).await;
     assert_eq!(status, StatusCode::OK);
@@ -164,8 +177,9 @@ async fn create_workstream_rejects_blank_name() {
 }
 
 #[tokio::test]
-async fn spawn_worker_and_resolve_rbac_permissions() {
+async fn spawn_worker_via_dynamic_tool_routes_model_effort_and_enforces_rbac() {
     let app = TestApp::new();
+    let handler = agents::tools::SpawnWorkerToolHandler::new(app.state.db.clone());
 
     let (_, ws_body) = app
         .request(
@@ -177,70 +191,163 @@ async fn spawn_worker_and_resolve_rbac_permissions() {
     let created: Value = serde_json::from_str(&ws_body).unwrap();
     let ws_id = created["workstream"]["id"].as_str().unwrap();
     let orch_id = created["orchestrator"]["id"].as_str().unwrap();
+    let orch_thread_id = created["orchestrator"]["thread_id"].as_str().unwrap();
 
-    // Blank worker name -> 400
+    // Legacy HTTP endpoint POST /workstreams/{id}/workers is removed
     let (status, _) = app
         .request(
             "POST",
             &format!("/workstreams/{ws_id}/workers"),
-            Some(json!({ "name": "  " })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    // Blank optional prompt -> 400
-    let (status, _) = app
-        .request(
-            "POST",
-            &format!("/workstreams/{ws_id}/workers"),
-            Some(json!({ "name": "Inspect logs", "prompt": "   " })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    // Missing workstream -> 404
-    let (status, _) = app
-        .request(
-            "POST",
-            "/workstreams/missing-ws/workers",
-            Some(json!({ "name": "Worker" })),
+            Some(json!({ "name": "Legacy", "prompt": "Should fail" })),
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Valid worker spawn without prompt -> 201 (idle, thread_id populated, read-only sandbox)
-    let (status, worker_body) = app
-        .request(
-            "POST",
-            &format!("/workstreams/{ws_id}/workers"),
-            Some(json!({ "name": "Inspect logs" })),
+    // Blank worker name -> error tool response
+    let resp = handler
+        .handle(
+            app.mock_runtime.as_ref(),
+            DynamicToolCallRequest {
+                workstream_id: ws_id.to_string(),
+                call_id: "call_1".to_string(),
+                thread_id: orch_thread_id.to_string(),
+                turn_id: "turn_1".to_string(),
+                tool: "spawn_worker".to_string(),
+                arguments: json!({ "name": "   ", "prompt": "Check logs" }),
+                namespace: None,
+            },
         )
         .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let worker: Value = serde_json::from_str(&worker_body).unwrap();
-    let worker_id = worker["id"].as_str().unwrap();
-    assert_eq!(worker["parent_agent_id"], orch_id);
-    assert_eq!(worker["role_name"], "worker");
-    assert_eq!(worker["status"], "idle");
-    assert!(worker["thread_id"].as_str().is_some());
+    assert!(!resp.success);
 
-    // Valid worker spawn with prompt -> 201 (running)
-    let (status, prompted_body) = app
-        .request(
-            "POST",
-            &format!("/workstreams/{ws_id}/workers"),
-            Some(json!({ "name": "Read Cargo.toml", "prompt": "List dependencies" })),
+    // Blank prompt -> error tool response
+    let resp = handler
+        .handle(
+            app.mock_runtime.as_ref(),
+            DynamicToolCallRequest {
+                workstream_id: ws_id.to_string(),
+                call_id: "call_2".to_string(),
+                thread_id: orch_thread_id.to_string(),
+                turn_id: "turn_1".to_string(),
+                tool: "spawn_worker".to_string(),
+                arguments: json!({ "name": "Inspect logs", "prompt": "   " }),
+                namespace: None,
+            },
         )
         .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let prompted: Value = serde_json::from_str(&prompted_body).unwrap();
-    assert_eq!(prompted["status"], "running");
+    assert!(!resp.success);
 
-    // Verify workers got read-only sandbox from DB RBAC
+    // Missing workstream -> error tool response
+    let resp = handler
+        .handle(
+            app.mock_runtime.as_ref(),
+            DynamicToolCallRequest {
+                workstream_id: "missing-ws".to_string(),
+                call_id: "call_3".to_string(),
+                thread_id: orch_thread_id.to_string(),
+                turn_id: "turn_1".to_string(),
+                tool: "spawn_worker".to_string(),
+                arguments: json!({ "name": "Worker", "prompt": "Run check" }),
+                namespace: None,
+            },
+        )
+        .await;
+    assert!(!resp.success);
+
+    // Valid worker spawn with explicit valid model + effort
+    let resp = handler
+        .handle(
+            app.mock_runtime.as_ref(),
+            DynamicToolCallRequest {
+                workstream_id: ws_id.to_string(),
+                call_id: "call_4".to_string(),
+                thread_id: orch_thread_id.to_string(),
+                turn_id: "turn_1".to_string(),
+                tool: "spawn_worker".to_string(),
+                arguments: json!({
+                    "name": "Inspect logs",
+                    "prompt": "Find error lines",
+                    "model": "gpt-5.3-codex",
+                    "effort": "low"
+                }),
+                namespace: None,
+            },
+        )
+        .await;
+    assert!(resp.success);
+    let worker1: Value = serde_json::from_str(&resp.text).unwrap();
+    let worker1_id = worker1["id"].as_str().unwrap();
+    let worker1_thread_id = worker1["thread_id"].as_str().unwrap();
+    assert_eq!(worker1["name"], "Inspect logs");
+    assert_eq!(worker1["role_name"], "worker");
+    assert_eq!(worker1["status"], "running");
+    assert!(worker1["turn_id"].as_str().is_some());
+    assert_eq!(worker1["model"], "gpt-5.3-codex");
+    assert_eq!(worker1["effort"], "low");
+
+    // Valid worker spawn with unknown model + unsupported effort falls back cleanly to None
+    let resp = handler
+        .handle(
+            app.mock_runtime.as_ref(),
+            DynamicToolCallRequest {
+                workstream_id: ws_id.to_string(),
+                call_id: "call_5".to_string(),
+                thread_id: orch_thread_id.to_string(),
+                turn_id: "turn_1".to_string(),
+                tool: "spawn_worker".to_string(),
+                arguments: json!({
+                    "name": "Read Cargo.toml",
+                    "prompt": "List dependencies",
+                    "model": "nonexistent-model",
+                    "effort": "ultra-max"
+                }),
+                namespace: None,
+            },
+        )
+        .await;
+    assert!(resp.success);
+    let worker2: Value = serde_json::from_str(&resp.text).unwrap();
+    assert_eq!(worker2["status"], "running");
+    assert!(worker2["model"].is_null());
+    assert!(worker2["effort"].is_null());
+
+    // Worker thread attempting to call spawn_worker is denied via DB RBAC
+    let worker_attempt = handler
+        .handle(
+            app.mock_runtime.as_ref(),
+            DynamicToolCallRequest {
+                workstream_id: ws_id.to_string(),
+                call_id: "call_6".to_string(),
+                thread_id: worker1_thread_id.to_string(),
+                turn_id: "turn_2".to_string(),
+                tool: "spawn_worker".to_string(),
+                arguments: json!({
+                    "name": "Nested worker",
+                    "prompt": "Should be denied"
+                }),
+                namespace: None,
+            },
+        )
+        .await;
+    assert!(!worker_attempt.success);
+    assert!(worker_attempt.text.contains("worker:spawn"));
+
+    // Verify workers got read-only sandbox and NO dynamicTools
     let starts = app.mock_runtime.recorded_thread_starts();
     assert_eq!(starts.len(), 3);
+    assert_eq!(starts[0].config.dynamic_tools.len(), 1);
     assert_eq!(starts[1].config.sandbox, SandboxMode::ReadOnly);
+    assert!(starts[1].config.dynamic_tools.is_empty());
     assert_eq!(starts[2].config.sandbox, SandboxMode::ReadOnly);
+    assert!(starts[2].config.dynamic_tools.is_empty());
+
+    // Verify MockCodexRuntime received resolved model + effort on worker turns
+    let turns = app.mock_runtime.recorded_turn_starts();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0].model.as_deref(), Some("gpt-5.3-codex"));
+    assert_eq!(turns[0].effort.as_deref(), Some("low"));
+    assert_eq!(turns[1].model, None);
+    assert_eq!(turns[1].effort, None);
 
     // List agents in workstream -> orchestrator + 2 workers
     let (status, agents_body) = app
@@ -263,7 +370,7 @@ async fn spawn_worker_and_resolve_rbac_permissions() {
 
     // Worker permissions from DB RBAC (read-only)
     let (status, worker_detail_body) = app
-        .request("GET", &format!("/agents/{worker_id}"), None)
+        .request("GET", &format!("/agents/{worker1_id}"), None)
         .await;
     assert_eq!(status, StatusCode::OK);
     let worker_detail: Value = serde_json::from_str(&worker_detail_body).unwrap();
@@ -271,8 +378,9 @@ async fn spawn_worker_and_resolve_rbac_permissions() {
 }
 
 #[tokio::test]
-async fn spawn_worker_returns_403_when_rbac_permission_revoked() {
+async fn spawn_worker_dynamic_tool_fails_when_rbac_permission_revoked() {
     let app = TestApp::new();
+    let handler = agents::tools::SpawnWorkerToolHandler::new(app.state.db.clone());
 
     let (_, ws_body) = app
         .request(
@@ -283,6 +391,7 @@ async fn spawn_worker_returns_403_when_rbac_permission_revoked() {
         .await;
     let created: Value = serde_json::from_str(&ws_body).unwrap();
     let ws_id = created["workstream"]["id"].as_str().unwrap();
+    let orch_thread_id = created["orchestrator"]["thread_id"].as_str().unwrap();
 
     // Revoke worker:spawn from orchestrator in DB
     {
@@ -294,14 +403,25 @@ async fn spawn_worker_returns_403_when_rbac_permission_revoked() {
         .unwrap();
     }
 
-    let (status, _) = app
-        .request(
-            "POST",
-            &format!("/workstreams/{ws_id}/workers"),
-            Some(json!({ "name": "Should be blocked" })),
+    let resp = handler
+        .handle(
+            app.mock_runtime.as_ref(),
+            DynamicToolCallRequest {
+                workstream_id: ws_id.to_string(),
+                call_id: "call_denied".to_string(),
+                thread_id: orch_thread_id.to_string(),
+                turn_id: "turn_1".to_string(),
+                tool: "spawn_worker".to_string(),
+                arguments: json!({
+                    "name": "Should be blocked",
+                    "prompt": "Inspect files"
+                }),
+                namespace: None,
+            },
         )
         .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!resp.success);
+    assert!(resp.text.contains("worker:spawn"));
 }
 
 #[tokio::test]
@@ -977,20 +1097,33 @@ async fn create_workstreams_anchored_to_existing_directory_and_validate_paths() 
     assert_eq!(starts[1].config.cwd, canonical_repo);
     assert_eq!(starts[1].config.writable_roots, vec![ws2_canonical_space]);
 
-    // 3. Spawning a read-only worker on an anchored workstream uses repo_path as cwd with no writable_roots
-    let (status, _) = app
-        .request(
-            "POST",
-            &format!("/workstreams/{ws1_id}/workers"),
-            Some(json!({ "name": "Inspector" })),
+    // 3. Spawning a read-only worker on an anchored workstream uses repo_path as cwd with no writable_roots or dynamicTools
+    let handler = agents::tools::SpawnWorkerToolHandler::new(app.state.db.clone());
+    let orch1_thread_id = created_1["orchestrator"]["thread_id"].as_str().unwrap();
+    let resp = handler
+        .handle(
+            app.mock_runtime.as_ref(),
+            DynamicToolCallRequest {
+                workstream_id: ws1_id.to_string(),
+                call_id: "call_anchored".to_string(),
+                thread_id: orch1_thread_id.to_string(),
+                turn_id: "turn_1".to_string(),
+                tool: "spawn_worker".to_string(),
+                arguments: json!({
+                    "name": "Inspector",
+                    "prompt": "Inspect repository layout"
+                }),
+                namespace: None,
+            },
         )
         .await;
-    assert_eq!(status, StatusCode::CREATED);
+    assert!(resp.success);
     let starts = app.mock_runtime.recorded_thread_starts();
     assert_eq!(starts.len(), 3);
     assert_eq!(starts[2].config.cwd, canonical_repo);
     assert_eq!(starts[2].config.sandbox, SandboxMode::ReadOnly);
     assert!(starts[2].config.writable_roots.is_empty());
+    assert!(starts[2].config.dynamic_tools.is_empty());
 
     // 4. Missing or blank repo_path is rejected with 400 Bad Request
     let (status, _) = app

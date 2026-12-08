@@ -6,6 +6,7 @@ use super::repo;
 use crate::agents::{
     model::{Agent, AgentStatus},
     repo as agents_repo,
+    tools::spawn_worker_tool_spec,
 };
 use crate::runtime::{CodexRuntime, RuntimeError, ThreadStartConfig};
 use crate::shared;
@@ -47,15 +48,11 @@ pub fn orchestrator_developer_instructions(
             "You are the orchestrator agent for workstream {workstream_id}. \
              Your working directory is the anchored repository at {repo}. \
              Your workstream Shared File Space is at {shared_workspace_path} — store shared plans, \
-             hand-offs, and scratch artifacts there instead of polluting the repository. \
-             When parallel read-only inspection or research helps, call the `spawn_worker` MCP tool \
-             with a short worker `name` and focused `prompt`."
+             hand-offs, and scratch artifacts there instead of polluting the repository."
         ),
         None => format!(
             "You are the orchestrator agent for workstream {workstream_id}. \
-             You have read/write access to this workstream's Shared File Space at {shared_workspace_path}. \
-             When parallel read-only inspection or research helps, call the `spawn_worker` MCP tool \
-             with a short worker `name` and focused `prompt`."
+             You have read/write access to this workstream's Shared File Space at {shared_workspace_path}."
         ),
     }
 }
@@ -123,6 +120,7 @@ pub async fn create_workstream_with_runtime(
 
     let (cwd, shared_workspace_path, writable_roots) =
         resolve_workstream_paths(&created.workstream);
+    let models = runtime.list_models().await.unwrap_or_default();
 
     let config = ThreadStartConfig::for_agent(
         cwd,
@@ -133,7 +131,8 @@ pub async fn create_workstream_with_runtime(
             &shared_workspace_path,
             created.workstream.repo_path.as_deref(),
         )),
-    );
+    )
+    .with_dynamic_tools(vec![spawn_worker_tool_spec(&models)]);
 
     let thread_id = runtime
         .start_thread(&created.workstream.id, &created.orchestrator.id, config)

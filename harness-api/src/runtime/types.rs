@@ -46,6 +46,64 @@ pub fn sandbox_from_permissions(permissions: &[String]) -> SandboxMode {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamicToolSpec {
+    #[serde(rename = "type")]
+    pub tool_type: String,
+    pub name: String,
+    pub description: String,
+    pub input_schema: serde_json::Value,
+}
+
+impl DynamicToolSpec {
+    pub fn function(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        input_schema: serde_json::Value,
+    ) -> Self {
+        Self {
+            tool_type: "function".to_string(),
+            name: name.into(),
+            description: description.into(),
+            input_schema,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DynamicToolCallRequest {
+    pub workstream_id: String,
+    pub call_id: String,
+    pub thread_id: String,
+    pub turn_id: String,
+    pub tool: String,
+    pub arguments: serde_json::Value,
+    pub namespace: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DynamicToolCallResponse {
+    pub success: bool,
+    pub text: String,
+}
+
+impl DynamicToolCallResponse {
+    pub fn ok(text: impl Into<String>) -> Self {
+        Self {
+            success: true,
+            text: text.into(),
+        }
+    }
+
+    pub fn err(text: impl Into<String>) -> Self {
+        Self {
+            success: false,
+            text: text.into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ThreadStartConfig {
     pub cwd: String,
@@ -53,6 +111,7 @@ pub struct ThreadStartConfig {
     pub sandbox: SandboxMode,
     pub approval_policy: String,
     pub developer_instructions: Option<String>,
+    pub dynamic_tools: Vec<DynamicToolSpec>,
 }
 
 impl ThreadStartConfig {
@@ -74,7 +133,13 @@ impl ThreadStartConfig {
             sandbox,
             approval_policy: "on-request".to_string(),
             developer_instructions,
+            dynamic_tools: Vec::new(),
         }
+    }
+
+    pub fn with_dynamic_tools(mut self, dynamic_tools: Vec<DynamicToolSpec>) -> Self {
+        self.dynamic_tools = dynamic_tools;
+        self
     }
 }
 

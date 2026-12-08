@@ -9,10 +9,19 @@ use tokio::sync::broadcast;
 pub use mock::{MockApprovalRequest, MockCodexRuntime};
 pub use process::ProcessCodexRuntime;
 pub use types::{
-    ApprovalDecisionKind, ApprovalKind, ModelOption, RuntimeError, SandboxMode, ThreadHistory,
-    ThreadItemView, ThreadStartConfig, ThreadTurn, TurnOptions, WorkstreamEvent,
-    sandbox_from_permissions,
+    ApprovalDecisionKind, ApprovalKind, DynamicToolCallRequest, DynamicToolCallResponse,
+    DynamicToolSpec, ModelOption, RuntimeError, SandboxMode, ThreadHistory, ThreadItemView,
+    ThreadStartConfig, ThreadTurn, TurnOptions, WorkstreamEvent, sandbox_from_permissions,
 };
+
+#[async_trait]
+pub trait DynamicToolHandler: Send + Sync {
+    async fn handle(
+        &self,
+        runtime: &dyn CodexRuntime,
+        request: DynamicToolCallRequest,
+    ) -> DynamicToolCallResponse;
+}
 
 #[async_trait]
 pub trait CodexRuntime: Send + Sync {

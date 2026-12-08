@@ -1,6 +1,6 @@
 use super::types::{
-    ApprovalDecisionKind, ApprovalKind, ModelOption, ThreadHistory, ThreadItemView,
-    ThreadStartConfig, ThreadTurn, WorkstreamEvent,
+    ApprovalDecisionKind, ApprovalKind, DynamicToolCallRequest, DynamicToolCallResponse,
+    ModelOption, ThreadHistory, ThreadItemView, ThreadStartConfig, ThreadTurn, WorkstreamEvent,
 };
 use serde_json::{Value, json};
 
@@ -13,6 +13,9 @@ pub fn build_initialize_request(id: u64) -> Value {
             "clientInfo": {
                 "name": "harness-api",
                 "version": env!("CARGO_PKG_VERSION"),
+            },
+            "capabilities": {
+                "experimentalApi": true,
             }
         }
     })
@@ -40,6 +43,9 @@ pub fn build_thread_start_request(id: u64, config: &ThreadStartConfig) -> Value 
     }
     if let Some(instructions) = &config.developer_instructions {
         params["developerInstructions"] = Value::String(instructions.clone());
+    }
+    if !config.dynamic_tools.is_empty() {
+        params["dynamicTools"] = json!(config.dynamic_tools);
     }
     json!({
         "jsonrpc": "2.0",
@@ -290,6 +296,27 @@ pub fn normalize_thread_item(item: &Value) -> ThreadItemView {
                 output,
             }
         }
+        "dynamicToolCall" => {
+            let tool = item.get("tool").and_then(Value::as_str).map(String::from);
+            let output = item
+                .get("contentItems")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|c| c.get("text").and_then(Value::as_str))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .filter(|s| !s.is_empty());
+            ThreadItemView {
+                id,
+                kind: "dynamic_tool_call".to_string(),
+                text: None,
+                command: tool,
+                status: item.get("status").and_then(Value::as_str).map(String::from),
+                output,
+            }
+        }
         "reasoning" => {
             let text = item
                 .get("summary")
@@ -504,6 +531,68 @@ pub fn build_approval_response(
         "jsonrpc": "2.0",
         "id": id,
         "result": result,
+    })
+}
+
+pub fn parse_dynamic_tool_call(
+    workstream_id: &str,
+    method: &str,
+    params: &Value,
+) -> Option<DynamicToolCallRequest> {
+    if method != "item/tool/call" {
+        return None;
+    }
+
+    let call_id = params
+        .get("callId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let thread_id = params
+        .get("threadId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let turn_id = params
+        .get("turnId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let tool = params
+        .get("tool")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+    let namespace = params
+        .get("namespace")
+        .and_then(Value::as_str)
+        .map(String::from);
+
+    Some(DynamicToolCallRequest {
+        workstream_id: workstream_id.to_string(),
+        call_id,
+        thread_id,
+        turn_id,
+        tool,
+        arguments,
+        namespace,
+    })
+}
+
+pub fn build_dynamic_tool_call_response(id: Value, response: &DynamicToolCallResponse) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "success": response.success,
+            "contentItems": [
+                {
+                    "type": "inputText",
+                    "text": response.text,
+                }
+            ]
+        }
     })
 }
 
@@ -872,5 +961,102 @@ mod tests {
         assert_eq!(done.event.event_name(), "turn.completed");
         assert!(done.turn_completed);
         assert!(!done.turn_failed);
+    }
+
+    #[test]
+    fn build_initialize_request_enables_experimental_api() {
+        let req = build_initialize_request(1);
+        assert_eq!(req["jsonrpc"], "2.0");
+        assert_eq!(req["id"], 1);
+        assert_eq!(req["method"], "initialize");
+        assert_eq!(req["params"]["capabilities"]["experimentalApi"], true);
+    }
+
+    #[test]
+    fn build_thread_start_emits_dynamic_tools_only_when_non_empty() {
+        let without = ThreadStartConfig::for_agent(
+            "/repo".to_string(),
+            Vec::new(),
+            &["workspace:read".to_string()],
+            None,
+        );
+        let req_without = build_thread_start_request(1, &without);
+        assert!(req_without["params"].get("dynamicTools").is_none());
+
+        let tool = super::super::types::DynamicToolSpec::function(
+            "spawn_worker",
+            "Spawn a worker",
+            json!({
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"]
+            }),
+        );
+        let with = ThreadStartConfig::for_agent(
+            "/repo".to_string(),
+            Vec::new(),
+            &["workspace:write".to_string()],
+            None,
+        )
+        .with_dynamic_tools(vec![tool]);
+        let req_with = build_thread_start_request(2, &with);
+        let tools = req_with["params"]["dynamicTools"].as_array().unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["type"], "function");
+        assert_eq!(tools[0]["name"], "spawn_worker");
+        assert_eq!(tools[0]["inputSchema"]["required"], json!(["name"]));
+    }
+
+    #[test]
+    fn parses_dynamic_tool_call_and_builds_response() {
+        assert!(parse_dynamic_tool_call("ws_1", "other/method", &json!({})).is_none());
+
+        let parsed = parse_dynamic_tool_call(
+            "ws_1",
+            "item/tool/call",
+            &json!({
+                "callId": "call_1",
+                "threadId": "thr_1",
+                "turnId": "turn_1",
+                "tool": "spawn_worker",
+                "arguments": {
+                    "name": "Audit deps",
+                    "prompt": "Check Cargo.toml",
+                    "model": "gpt-5.3-codex",
+                    "effort": "low"
+                },
+                "namespace": null
+            }),
+        )
+        .unwrap();
+
+        assert_eq!(parsed.workstream_id, "ws_1");
+        assert_eq!(parsed.call_id, "call_1");
+        assert_eq!(parsed.thread_id, "thr_1");
+        assert_eq!(parsed.turn_id, "turn_1");
+        assert_eq!(parsed.tool, "spawn_worker");
+        assert_eq!(parsed.arguments["model"], "gpt-5.3-codex");
+        assert_eq!(parsed.namespace, None);
+
+        let ok_resp = build_dynamic_tool_call_response(
+            json!(99),
+            &DynamicToolCallResponse::ok(r#"{"id":"ag_2"}"#),
+        );
+        assert_eq!(ok_resp["jsonrpc"], "2.0");
+        assert_eq!(ok_resp["id"], 99);
+        assert_eq!(ok_resp["result"]["success"], true);
+        assert_eq!(ok_resp["result"]["contentItems"][0]["type"], "inputText");
+        assert_eq!(
+            ok_resp["result"]["contentItems"][0]["text"],
+            r#"{"id":"ag_2"}"#
+        );
+
+        let err_resp = build_dynamic_tool_call_response(
+            json!("req-2"),
+            &DynamicToolCallResponse::err("forbidden"),
+        );
+        assert_eq!(err_resp["id"], "req-2");
+        assert_eq!(err_resp["result"]["success"], false);
+        assert_eq!(err_resp["result"]["contentItems"][0]["text"], "forbidden");
     }
 }
