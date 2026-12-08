@@ -163,7 +163,11 @@ export function CreateWorkstreamDialog({
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => pickMutation.mutate()}
+                  onClick={() => {
+                    setValidationError(null);
+                    mutation.reset();
+                    pickMutation.mutate();
+                  }}
                   disabled={isBusy}
                 >
                   {pickMutation.isPending ? (

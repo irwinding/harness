@@ -131,7 +131,9 @@ pub async fn resolve_approval(
 pub async fn pick_directory() -> Result<Json<PickDirectoryResponse>, (StatusCode, String)> {
     let output = tokio::process::Command::new("osascript")
         .arg("-e")
-        .arg("POSIX path of (choose folder)")
+        .arg(r#"tell application "System Events" to activate"#)
+        .arg("-e")
+        .arg(r#"POSIX path of (choose folder with prompt "Select workstream folder")"#)
         .output()
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
