@@ -12,10 +12,6 @@ use axum::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
-            "/workstreams/{workstream_id}/workers",
-            post(routes::create_worker),
-        )
-        .route(
             "/workstreams/{workstream_id}/agents",
             get(routes::list_for_workstream),
         )

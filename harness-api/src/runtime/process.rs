@@ -1,19 +1,18 @@
-use super::CodexRuntime;
 use super::protocol;
 use super::types::{
-    ApprovalDecisionKind, ApprovalKind, ModelOption, RuntimeError, ThreadHistory, ThreadItemView,
-    ThreadStartConfig, ThreadTurn, TurnOptions, WorkstreamEvent,
+    ApprovalDecisionKind, ApprovalKind, DynamicToolCallResponse, ModelOption, RuntimeError,
+    ThreadHistory, ThreadItemView, ThreadStartConfig, ThreadTurn, TurnOptions, WorkstreamEvent,
 };
+use super::{CodexRuntime, DynamicToolHandler};
 use crate::agents::{model::AgentStatus, repo as agents_repo};
 use crate::shared;
 use async_trait::async_trait;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, Weak};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex as AsyncMutex, OnceCell, broadcast, oneshot};
@@ -272,9 +271,9 @@ impl WorkstreamSession {
 }
 
 pub struct ProcessCodexRuntime {
+    self_weak: Weak<Self>,
     db: Arc<StdMutex<Connection>>,
-    api_base_url: String,
-    mcp_bin_path: Option<PathBuf>,
+    tool_handler: Arc<dyn DynamicToolHandler>,
     sessions: Arc<AsyncMutex<HashMap<String, Arc<WorkstreamSession>>>>,
     channels: Arc<StdMutex<HashMap<String, broadcast::Sender<WorkstreamEvent>>>>,
     thread_histories: Arc<StdMutex<ThreadHistoryBuffer>>,
@@ -282,21 +281,19 @@ pub struct ProcessCodexRuntime {
 }
 
 impl ProcessCodexRuntime {
-    pub fn new(db: Arc<StdMutex<Connection>>, api_base_url: String) -> Self {
-        let mcp_bin_path = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|dir| dir.join("harness-mcp")))
-            .filter(|p| p.is_file());
-
-        Self {
+    pub fn new(
+        db: Arc<StdMutex<Connection>>,
+        tool_handler: Arc<dyn DynamicToolHandler>,
+    ) -> Arc<Self> {
+        Arc::new_cyclic(|self_weak| Self {
+            self_weak: self_weak.clone(),
             db,
-            api_base_url,
-            mcp_bin_path,
+            tool_handler,
             sessions: Arc::new(AsyncMutex::new(HashMap::new())),
             channels: Arc::new(StdMutex::new(HashMap::new())),
             thread_histories: Arc::new(StdMutex::new(ThreadHistoryBuffer::default())),
             models_cache: OnceCell::new(),
-        }
+        })
     }
 
     async fn fetch_models(&self) -> Result<Vec<ModelOption>, RuntimeError> {
@@ -371,25 +368,10 @@ impl ProcessCodexRuntime {
         }
 
         let mut cmd = Command::new("codex");
-        cmd.arg("app-server").arg("--listen").arg("stdio://");
-
-        if let Some(mcp_path) = &self.mcp_bin_path {
-            let cmd_toml =
-                serde_json::to_string(&mcp_path.to_string_lossy().to_string()).unwrap_or_default();
-            let args_toml = serde_json::to_string(&[
-                "--workstream-id",
-                workstream_id,
-                "--api-url",
-                &self.api_base_url,
-            ])
-            .unwrap_or_default();
-            cmd.arg("-c")
-                .arg(format!("mcp_servers.harness.command={cmd_toml}"))
-                .arg("-c")
-                .arg(format!("mcp_servers.harness.args={args_toml}"));
-        }
-
-        cmd.stdin(Stdio::piped())
+        cmd.arg("app-server")
+            .arg("--listen")
+            .arg("stdio://")
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .kill_on_drop(true);
@@ -422,6 +404,8 @@ impl ProcessCodexRuntime {
             workstream_id.to_string(),
             stdout,
             session.clone(),
+            self.self_weak.clone(),
+            self.tool_handler.clone(),
             self.db.clone(),
             self.sessions.clone(),
             self.thread_histories.clone(),
@@ -443,10 +427,13 @@ impl ProcessCodexRuntime {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_stdout_reader(
     workstream_id: String,
     stdout: tokio::process::ChildStdout,
     session: Arc<WorkstreamSession>,
+    runtime_weak: Weak<ProcessCodexRuntime>,
+    tool_handler: Arc<dyn DynamicToolHandler>,
     db: Arc<StdMutex<Connection>>,
     sessions: Arc<AsyncMutex<HashMap<String, Arc<WorkstreamSession>>>>,
     thread_histories: Arc<StdMutex<ThreadHistoryBuffer>>,
@@ -518,6 +505,25 @@ fn spawn_stdout_reader(
                             kind: parsed.kind,
                             title: parsed.title,
                             detail: parsed.detail,
+                        });
+                    } else if let Some(tool_call) =
+                        protocol::parse_dynamic_tool_call(&workstream_id, method_name, &params)
+                    {
+                        // Handle item/tool/call in a separate task so we never deadlock the stdout reader
+                        // while the tool handler issues thread/start or turn/start RPCs on this same session.
+                        let session_clone = session.clone();
+                        let runtime_weak = runtime_weak.clone();
+                        let tool_handler = tool_handler.clone();
+                        tokio::spawn(async move {
+                            let response = match runtime_weak.upgrade() {
+                                Some(runtime) => {
+                                    tool_handler.handle(runtime.as_ref(), tool_call).await
+                                }
+                                None => DynamicToolCallResponse::err("codex runtime shutting down"),
+                            };
+                            let reply =
+                                protocol::build_dynamic_tool_call_response(rpc_id, &response);
+                            let _ = session_clone.write_line(&reply).await;
                         });
                     } else {
                         // Reply with method not found so codex does not hang on unsupported server requests

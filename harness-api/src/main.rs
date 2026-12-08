@@ -35,10 +35,8 @@ async fn main() {
     );
 
     let db = Arc::new(Mutex::new(conn));
-    let runtime: Arc<dyn CodexRuntime> = Arc::new(ProcessCodexRuntime::new(
-        db.clone(),
-        "http://127.0.0.1:3000".to_string(),
-    ));
+    let tool_handler = Arc::new(agents::service::SpawnWorkerToolHandler::new(db.clone()));
+    let runtime: Arc<dyn CodexRuntime> = ProcessCodexRuntime::new(db.clone(), tool_handler);
 
     let state = AppState {
         db,

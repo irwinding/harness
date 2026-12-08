@@ -1,6 +1,6 @@
 use super::model::{
-    Agent, AgentDetail, AgentError, AgentName, CreateWorkerRequest, ModelId, PromptText,
-    ReasoningEffort, StartTurnRequest, StartTurnResponse,
+    Agent, AgentDetail, AgentError, ModelId, PromptText, ReasoningEffort, StartTurnRequest,
+    StartTurnResponse,
 };
 use super::service;
 use crate::runtime::{ModelOption, ThreadHistory, TurnOptions};
@@ -40,31 +40,6 @@ fn map_err(err: AgentError) -> (StatusCode, String) {
         ),
         AgentError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
     }
-}
-
-pub async fn create_worker(
-    State(state): State<AppState>,
-    Path(workstream_id): Path<String>,
-    Json(body): Json<CreateWorkerRequest>,
-) -> Result<(StatusCode, Json<Agent>), (StatusCode, String)> {
-    let name = AgentName::parse(body.name).map_err(map_err)?;
-    let prompt = body
-        .prompt
-        .map(PromptText::parse)
-        .transpose()
-        .map_err(map_err)?;
-
-    let worker = service::spawn_worker_with_runtime(
-        &state.db,
-        state.runtime.as_ref(),
-        &workstream_id,
-        name,
-        prompt,
-    )
-    .await
-    .map_err(map_err)?;
-
-    Ok((StatusCode::CREATED, Json(worker)))
 }
 
 pub async fn list_for_workstream(

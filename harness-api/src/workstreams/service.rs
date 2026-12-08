@@ -4,10 +4,10 @@ use super::model::{
 };
 use super::repo;
 use crate::agents::{
-    model::{Agent, AgentStatus},
+    model::{Agent, AgentStatus, format_available_models_section, spawn_worker_tool_spec},
     repo as agents_repo,
 };
-use crate::runtime::{CodexRuntime, RuntimeError, ThreadStartConfig};
+use crate::runtime::{CodexRuntime, ModelOption, RuntimeError, ThreadStartConfig};
 use crate::shared;
 use rusqlite::Connection;
 use std::fs;
@@ -41,22 +41,33 @@ pub fn orchestrator_developer_instructions(
     workstream_id: &str,
     shared_workspace_path: &str,
     repo_path: Option<&str>,
+    models: &[ModelOption],
 ) -> String {
-    match repo_path {
+    let base = match repo_path {
         Some(repo) => format!(
             "You are the orchestrator agent for workstream {workstream_id}. \
              Your working directory is the anchored repository at {repo}. \
              Your workstream Shared File Space is at {shared_workspace_path} — store shared plans, \
              hand-offs, and scratch artifacts there instead of polluting the repository. \
-             When parallel read-only inspection or research helps, call the `spawn_worker` MCP tool \
-             with a short worker `name` and focused `prompt`."
+             When parallel read-only inspection, research, or scoped analysis helps, call the `spawn_worker` tool \
+             with a short worker `name`, focused `prompt`, and optional `model` and `effort`."
         ),
         None => format!(
             "You are the orchestrator agent for workstream {workstream_id}. \
              You have read/write access to this workstream's Shared File Space at {shared_workspace_path}. \
-             When parallel read-only inspection or research helps, call the `spawn_worker` MCP tool \
-             with a short worker `name` and focused `prompt`."
+             When parallel read-only inspection, research, or scoped analysis helps, call the `spawn_worker` tool \
+             with a short worker `name`, focused `prompt`, and optional `model` and `effort`."
         ),
+    };
+
+    let routing = "\n\nWorker model and reasoning effort routing:\n\
+        - Quick lookups, searches, simple checks: faster/lighter model + `low` or `medium` effort\n\
+        - Standard scoped implementation or analysis: default/mid model + `medium` or `high` effort\n\
+        - Complex debugging, multi-file reasoning, architecture: strongest model + `high` or `xhigh` effort";
+
+    match format_available_models_section(models) {
+        Some(models_section) => format!("{base}{routing}\n\n{models_section}"),
+        None => format!("{base}{routing}"),
     }
 }
 
@@ -123,6 +134,7 @@ pub async fn create_workstream_with_runtime(
 
     let (cwd, shared_workspace_path, writable_roots) =
         resolve_workstream_paths(&created.workstream);
+    let models = runtime.list_models().await.unwrap_or_default();
 
     let config = ThreadStartConfig::for_agent(
         cwd,
@@ -132,8 +144,10 @@ pub async fn create_workstream_with_runtime(
             &created.workstream.id,
             &shared_workspace_path,
             created.workstream.repo_path.as_deref(),
+            &models,
         )),
-    );
+    )
+    .with_dynamic_tools(vec![spawn_worker_tool_spec()]);
 
     let thread_id = runtime
         .start_thread(&created.workstream.id, &created.orchestrator.id, config)

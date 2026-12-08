@@ -4,10 +4,14 @@ Domain path: `harness-api/src/agents/`
 
 ## Invariants
 
-- **Validated name:** Every worker name must pass `AgentName::parse` (trimmed, non-empty); empty/whitespace names return `400 Bad Request`.
-- **DB RBAC check on spawn:** `POST /workstreams/{workstream_id}/workers` looks up the workstream's `orchestrator` (`404` if missing), verifies `worker:spawn` in `role_permissions` (`403` if missing), and inserts a `worker` agent (`role_name = 'worker'`, `parent_agent_id = Some(orch_id)`, `status = 'idle'`).
+- **Validated inputs:** Every worker name must pass `AgentName::parse` and every prompt must pass `PromptText::parse` (trimmed, non-empty).
+- **In-process worker spawning (`dynamicTools`):** Workers are spawned in-process when an orchestrator calls the `spawn_worker(name, prompt, model?, effort?)` dynamic tool (`item/tool/call` JSON-RPC server request). There is no public `POST /workstreams/{id}/workers` HTTP endpoint or separate `harness-mcp` binary.
+- **DB RBAC check on spawn:** `spawn_worker` verifies the calling thread/orchestrator has `worker:spawn` in `role_permissions`, inserts a `worker` agent (`role_name = 'worker'`, `parent_agent_id = Some(orch_id)`), starts a read-only Codex thread with no `dynamicTools`, and starts the worker's turn.
+- **Model & effort routing:** Orchestrator `developerInstructions` include the live available models from `runtime.list_models()` and complexity-based routing guidance. Requested `model` and `effort` values are validated against `runtime.list_models()` via `resolve_worker_turn_options`; unknown or unsupported values fall back to `None` (Codex default).
 - **Shared read-only workspace:** Spawning a worker never creates a new workspace directory; it shares the workstream's workspace read-only via RBAC (`workspace:read`).
 - **Endpoints:**
-  - `POST /workstreams/{workstream_id}/workers` → `201 Created` (`Agent`)
   - `GET /workstreams/{workstream_id}/agents` → `200 OK` (orchestrator + workers ordered by `created_at ASC`)
   - `GET /agents/{id}` → `200 OK` (`{ agent, permissions }`) or `404 Not Found`
+  - `GET /models` → `200 OK` (`ModelOption[]`)
+  - `POST /agents/{id}/turns` → `202 Accepted` (`StartTurnResponse`)
+  - `GET /agents/{id}/thread` → `200 OK` (`ThreadHistory`)

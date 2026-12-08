@@ -1,3 +1,4 @@
+use crate::runtime::{DynamicToolSpec, ModelOption, TurnOptions};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug)]
@@ -75,10 +76,134 @@ impl PromptText {
     }
 }
 
-#[derive(Deserialize)]
-pub struct CreateWorkerRequest {
+#[derive(Debug, Deserialize)]
+pub struct SpawnWorkerToolArgs {
     pub name: String,
-    pub prompt: Option<String>,
+    pub prompt: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SpawnWorkerResult {
+    pub id: String,
+    pub name: String,
+    pub role_name: String,
+    pub status: AgentStatus,
+    pub thread_id: Option<String>,
+    pub turn_id: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SpawnedWorker {
+    pub agent: Agent,
+    pub turn_id: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl SpawnedWorker {
+    pub fn into_tool_result(self) -> SpawnWorkerResult {
+        SpawnWorkerResult {
+            id: self.agent.id,
+            name: self.agent.name,
+            role_name: self.agent.role_name,
+            status: self.agent.status,
+            thread_id: self.agent.thread_id,
+            turn_id: self.turn_id,
+            model: self.model,
+            effort: self.effort,
+        }
+    }
+}
+
+pub fn spawn_worker_tool_spec() -> DynamicToolSpec {
+    DynamicToolSpec::function(
+        "spawn_worker",
+        "Spawn a read-only worker agent in the current workstream to run a focused sub-task in parallel. Choose `model` and `effort` based on task complexity.",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Short descriptive name for the worker"
+                },
+                "prompt": {
+                    "type": "string",
+                    "description": "Focused task prompt for the worker to execute"
+                },
+                "model": {
+                    "type": "string",
+                    "description": "Optional model ID to use based on task complexity"
+                },
+                "effort": {
+                    "type": "string",
+                    "description": "Optional reasoning effort level (e.g. low, medium, high, xhigh)"
+                }
+            },
+            "required": ["name", "prompt"]
+        }),
+    )
+}
+
+/// Validate and resolve a requested worker `model` and reasoning `effort` against the live
+/// models returned by `runtime.list_models()`. Unknown or unsupported values safely fall back
+/// to `None` (Codex default).
+pub fn resolve_worker_turn_options(
+    requested_model: Option<&str>,
+    requested_effort: Option<&str>,
+    available_models: &[ModelOption],
+) -> TurnOptions {
+    let normalized_model = requested_model.map(str::trim).filter(|s| !s.is_empty());
+    let normalized_effort = requested_effort.map(str::trim).filter(|s| !s.is_empty());
+
+    let chosen_model =
+        normalized_model.and_then(|req| available_models.iter().find(|m| m.id == req));
+    let resolved_model = chosen_model.map(|m| m.id.clone());
+
+    let target_model = chosen_model
+        .or_else(|| available_models.iter().find(|m| m.is_default))
+        .or_else(|| available_models.first());
+
+    let resolved_effort = normalized_effort.and_then(|req| {
+        target_model.and_then(|m| {
+            m.supported_reasoning_efforts
+                .iter()
+                .find(|e| e.eq_ignore_ascii_case(req))
+                .cloned()
+        })
+    });
+
+    TurnOptions {
+        model: resolved_model,
+        effort: resolved_effort,
+    }
+}
+
+/// Format live available models for injection into orchestrator developer instructions.
+/// Returns `None` when no models are available so callers can omit the section gracefully.
+pub fn format_available_models_section(models: &[ModelOption]) -> Option<String> {
+    if models.is_empty() {
+        return None;
+    }
+
+    let mut lines = Vec::with_capacity(models.len() + 1);
+    lines.push("Available worker models:".to_string());
+    for m in models {
+        let default_tag = if m.is_default { " [default]" } else { "" };
+        let efforts = if m.supported_reasoning_efforts.is_empty() {
+            "default".to_string()
+        } else {
+            m.supported_reasoning_efforts.join(", ")
+        };
+        lines.push(format!(
+            "- `{}` ({}{}) — supported efforts: {}",
+            m.id, m.display_name, default_tag, efforts
+        ));
+    }
+    Some(lines.join("\n"))
 }
 
 pub struct ModelId(String);
@@ -212,5 +337,79 @@ mod tests {
             assert_eq!(AgentStatus::parse_str(status.as_str()), Some(status));
         }
         assert_eq!(AgentStatus::parse_str("bogus"), None);
+    }
+
+    fn sample_models() -> Vec<ModelOption> {
+        vec![
+            ModelOption {
+                id: "gpt-6.2-sol".to_string(),
+                display_name: "GPT-6.2-Sol".to_string(),
+                is_default: true,
+                supported_reasoning_efforts: vec![
+                    "low".to_string(),
+                    "medium".to_string(),
+                    "high".to_string(),
+                    "xhigh".to_string(),
+                ],
+            },
+            ModelOption {
+                id: "gpt-5.3-codex".to_string(),
+                display_name: "GPT-5.3-Codex".to_string(),
+                is_default: false,
+                supported_reasoning_efforts: vec![
+                    "low".to_string(),
+                    "medium".to_string(),
+                    "high".to_string(),
+                ],
+            },
+        ]
+    }
+
+    #[test]
+    fn resolves_valid_model_and_effort_and_falls_back_on_unknown() {
+        let models = sample_models();
+
+        // Exact match on non-default model + case-insensitive effort
+        let exact = resolve_worker_turn_options(Some(" gpt-5.3-codex "), Some(" HIGH "), &models);
+        assert_eq!(exact.model.as_deref(), Some("gpt-5.3-codex"));
+        assert_eq!(exact.effort.as_deref(), Some("high"));
+
+        // Unsupported effort for chosen model falls back to None while keeping valid model
+        let bad_effort = resolve_worker_turn_options(Some("gpt-5.3-codex"), Some("xhigh"), &models);
+        assert_eq!(bad_effort.model.as_deref(), Some("gpt-5.3-codex"));
+        assert_eq!(bad_effort.effort, None);
+
+        // Unknown model falls back to None, effort validated against default model
+        let bad_model = resolve_worker_turn_options(Some("unknown-model"), Some("xhigh"), &models);
+        assert_eq!(bad_model.model, None);
+        assert_eq!(bad_model.effort.as_deref(), Some("xhigh"));
+
+        // Blank inputs resolve to None
+        let blank = resolve_worker_turn_options(Some("  "), Some(""), &models);
+        assert_eq!(blank, TurnOptions::default());
+
+        // Empty model list safely resolves everything to None
+        let empty = resolve_worker_turn_options(Some("gpt-6.2-sol"), Some("high"), &[]);
+        assert_eq!(empty, TurnOptions::default());
+    }
+
+    #[test]
+    fn formats_available_models_section_and_builds_tool_spec() {
+        assert_eq!(format_available_models_section(&[]), None);
+
+        let section = format_available_models_section(&sample_models()).unwrap();
+        assert!(section.contains("`gpt-6.2-sol` (GPT-6.2-Sol [default])"));
+        assert!(section.contains("`gpt-5.3-codex` (GPT-5.3-Codex)"));
+        assert!(section.contains("low, medium, high, xhigh"));
+
+        let spec = spawn_worker_tool_spec();
+        assert_eq!(spec.tool_type, "function");
+        assert_eq!(spec.name, "spawn_worker");
+        assert_eq!(
+            spec.input_schema["required"],
+            serde_json::json!(["name", "prompt"])
+        );
+        assert!(spec.input_schema["properties"].get("model").is_some());
+        assert!(spec.input_schema["properties"].get("effort").is_some());
     }
 }
