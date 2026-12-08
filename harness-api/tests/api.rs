@@ -483,17 +483,28 @@ async fn agent_turns_conflict_lazy_resume_and_thread_history() {
         vec![orch_thread_id.to_string()]
     );
 
-    // Second concurrent turn while running -> 409 Conflict
-    let (status, _) = app
+    // Second prompt while running steers the active turn -> 202 Accepted with same turn_id
+    let first_turn_id = turn_resp["turn_id"].as_str().unwrap().to_string();
+    let (status, steer_body) = app
         .request(
             "POST",
             &format!("/agents/{orch_id}/turns"),
-            Some(json!({ "prompt": "Another turn" })),
+            Some(json!({ "prompt": "Also check workspace dependencies" })),
         )
         .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let steer_resp: Value = serde_json::from_str(&steer_body).unwrap();
+    assert_eq!(steer_resp["agent_id"], orch_id);
+    assert_eq!(steer_resp["thread_id"], orch_thread_id);
+    assert_eq!(steer_resp["turn_id"], first_turn_id);
+    assert_eq!(steer_resp["status"], "running");
 
-    // GET /agents/{id}/thread returns normalized turn history
+    let steers = app.mock_runtime.recorded_turn_steers();
+    assert_eq!(steers.len(), 1);
+    assert_eq!(steers[0].turn_id, first_turn_id);
+    assert_eq!(steers[0].prompt, "Also check workspace dependencies");
+
+    // GET /agents/{id}/thread returns normalized turn history including the steered message
     let (status, history_body) = app
         .request("GET", &format!("/agents/{orch_id}/thread"), None)
         .await;
@@ -508,6 +519,25 @@ async fn agent_turns_conflict_lazy_resume_and_thread_history() {
         "Inspect Cargo.toml"
     );
     assert_eq!(history["turns"][0]["items"][1]["kind"], "agent_message");
+    assert_eq!(history["turns"][0]["items"][2]["kind"], "user_message");
+    assert_eq!(
+        history["turns"][0]["items"][2]["text"],
+        "Also check workspace dependencies"
+    );
+
+    // If the active turn finished before steer_turn ran (NoActiveTurn), fall through to a new turn
+    app.mock_runtime.clear_active_turn(orch_thread_id);
+    let (status, fallback_body) = app
+        .request(
+            "POST",
+            &format!("/agents/{orch_id}/turns"),
+            Some(json!({ "prompt": "Start fresh turn" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let fallback_resp: Value = serde_json::from_str(&fallback_body).unwrap();
+    assert_ne!(fallback_resp["turn_id"], first_turn_id);
+    assert_eq!(fallback_resp["status"], "running");
 
     // GET /agents/{id}/thread when thread_id is null returns empty turns
     {

@@ -58,6 +58,14 @@ pub trait CodexRuntime: Send + Sync {
         options: TurnOptions,
     ) -> Result<String, RuntimeError>;
 
+    async fn steer_turn(
+        &self,
+        workstream_id: &str,
+        agent_id: &str,
+        thread_id: &str,
+        prompt: &str,
+    ) -> Result<String, RuntimeError>;
+
     async fn resolve_approval(
         &self,
         workstream_id: &str,

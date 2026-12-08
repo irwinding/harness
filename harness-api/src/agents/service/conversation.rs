@@ -59,10 +59,6 @@ pub async fn start_turn(
             .map_err(|e| AgentError::Internal(e.to_string()))?
             .ok_or(AgentError::AgentNotFound)?;
 
-        if agent.status == AgentStatus::Running {
-            return Err(AgentError::Conflict);
-        }
-
         let ws = workstreams_repo::find_by_id(&conn, &agent.workstream_id)
             .map_err(|e| AgentError::Internal(e.to_string()))?
             .ok_or(AgentError::WorkstreamNotFound)?;
@@ -70,12 +66,40 @@ pub async fn start_turn(
         let permissions = repo::list_permissions(&conn, &agent.id)
             .map_err(|e| AgentError::Internal(e.to_string()))?;
 
-        let now = shared::now_utc();
-        repo::update_status(&conn, &agent.id, AgentStatus::Running, &now)
-            .map_err(|e| AgentError::Internal(e.to_string()))?;
-
         (agent, ws, permissions)
     };
+
+    if agent.status == AgentStatus::Running {
+        let Some(tid) = agent.thread_id.clone() else {
+            return Err(AgentError::Conflict);
+        };
+        match runtime
+            .steer_turn(&agent.workstream_id, &agent.id, &tid, prompt.as_str())
+            .await
+        {
+            Ok(turn_id) => {
+                return Ok(StartTurnResponse {
+                    agent_id: agent.id,
+                    thread_id: tid,
+                    turn_id,
+                    status: AgentStatus::Running,
+                });
+            }
+            Err(RuntimeError::NoActiveTurn) => {
+                // Active turn already completed; fall through cleanly to start a new turn.
+            }
+            Err(err) => {
+                return Err(AgentError::Internal(err.to_string()));
+            }
+        }
+    }
+
+    {
+        let now = shared::now_utc();
+        let conn = db.lock().unwrap();
+        repo::update_status(&conn, &agent.id, AgentStatus::Running, &now)
+            .map_err(|e| AgentError::Internal(e.to_string()))?;
+    }
 
     runtime.publish_event(
         &agent.workstream_id,

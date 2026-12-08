@@ -258,7 +258,7 @@ export function AppShell({ children }: AppShellProps) {
         </div>
       </aside>
 
-      <main className="flex-1 overflow-y-auto">
+      <main className="flex-1">
         <div className="mx-auto w-full max-w-5xl px-8 py-8">{children}</div>
       </main>
 

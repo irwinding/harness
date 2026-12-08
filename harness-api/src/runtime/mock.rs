@@ -39,14 +39,25 @@ pub struct RecordedTurnStart {
     pub effort: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedTurnSteer {
+    pub workstream_id: String,
+    pub agent_id: String,
+    pub thread_id: String,
+    pub turn_id: String,
+    pub prompt: String,
+}
+
 #[derive(Default)]
 struct MockState {
     threads: HashMap<String, Vec<ThreadTurn>>,
     loaded_threads: HashSet<String>,
+    active_turns: HashMap<String, String>,
     pending_approvals: HashMap<(String, String), ApprovalKind>,
     resolved_approvals: Vec<(String, String, ApprovalDecisionKind)>,
     started_threads: Vec<RecordedThreadStart>,
     started_turns: Vec<RecordedTurnStart>,
+    steered_turns: Vec<RecordedTurnSteer>,
     resumed_threads: Vec<String>,
     resume_failures: HashMap<String, RuntimeError>,
     fail_read_when_unloaded: bool,
@@ -89,14 +100,22 @@ impl MockCodexRuntime {
 
     /// Simulate unloading threads (e.g., server restart) to test lazy `thread/resume`.
     pub fn unload_all_threads(&self) {
-        self.state.lock().unwrap().loaded_threads.clear();
+        let mut state = self.state.lock().unwrap();
+        state.loaded_threads.clear();
+        state.active_turns.clear();
     }
 
     /// Simulate a full server restart: clear both loaded threads and in-memory turn history.
     pub fn reset_for_restart(&self) {
         let mut state = self.state.lock().unwrap();
         state.loaded_threads.clear();
+        state.active_turns.clear();
         state.threads.clear();
+    }
+
+    /// Clear the active turn for a thread so `steer_turn` returns `NoActiveTurn`.
+    pub fn clear_active_turn(&self, thread_id: &str) {
+        self.state.lock().unwrap().active_turns.remove(thread_id);
     }
 
     /// Force `resume_thread` for a specific `thread_id` to fail with `err`.
@@ -141,6 +160,10 @@ impl MockCodexRuntime {
 
     pub fn recorded_turn_starts(&self) -> Vec<RecordedTurnStart> {
         self.state.lock().unwrap().started_turns.clone()
+    }
+
+    pub fn recorded_turn_steers(&self) -> Vec<RecordedTurnSteer> {
+        self.state.lock().unwrap().steered_turns.clone()
     }
 
     pub fn resumed_threads(&self) -> Vec<String> {
@@ -303,6 +326,9 @@ impl CodexRuntime for MockCodexRuntime {
                 ],
             };
             state
+                .active_turns
+                .insert(thread_id.to_string(), turn_id.clone());
+            state
                 .threads
                 .entry(thread_id.to_string())
                 .or_default()
@@ -322,6 +348,53 @@ impl CodexRuntime for MockCodexRuntime {
             thread_id: thread_id.to_string(),
             item_id: agent_item_id,
             delta: format!("Mock reply to: {prompt}"),
+        });
+
+        Ok(turn_id)
+    }
+
+    async fn steer_turn(
+        &self,
+        workstream_id: &str,
+        agent_id: &str,
+        thread_id: &str,
+        prompt: &str,
+    ) -> Result<String, RuntimeError> {
+        let steer_item_id = format!("steer-{}", self.next_seq());
+        let (turn_id, steer_item, tx) = {
+            let mut state = self.state.lock().unwrap();
+            let Some(turn_id) = state.active_turns.get(thread_id).cloned() else {
+                return Err(RuntimeError::NoActiveTurn);
+            };
+            state.steered_turns.push(RecordedTurnSteer {
+                workstream_id: workstream_id.to_string(),
+                agent_id: agent_id.to_string(),
+                thread_id: thread_id.to_string(),
+                turn_id: turn_id.clone(),
+                prompt: prompt.to_string(),
+            });
+            let steer_item = ThreadItemView {
+                id: steer_item_id,
+                kind: "user_message".to_string(),
+                text: Some(prompt.to_string()),
+                command: None,
+                status: Some("completed".to_string()),
+                output: None,
+            };
+            if let Some(turns) = state.threads.get_mut(thread_id)
+                && let Some(turn) = turns.iter_mut().find(|t| t.id == turn_id)
+            {
+                turn.items.push(steer_item.clone());
+            }
+            let tx = Self::channel_for(&mut state, workstream_id);
+            (turn_id, steer_item, tx)
+        };
+
+        let _ = tx.send(WorkstreamEvent::ItemCompleted {
+            workstream_id: workstream_id.to_string(),
+            agent_id: agent_id.to_string(),
+            thread_id: thread_id.to_string(),
+            item: steer_item,
         });
 
         Ok(turn_id)
@@ -377,10 +450,13 @@ impl CodexRuntime for MockCodexRuntime {
             .collect();
         for tid in to_remove {
             state.loaded_threads.remove(&tid);
+            state.active_turns.remove(&tid);
         }
     }
 
     async fn shutdown_all(&self) {
-        self.state.lock().unwrap().loaded_threads.clear();
+        let mut state = self.state.lock().unwrap();
+        state.loaded_threads.clear();
+        state.active_turns.clear();
     }
 }

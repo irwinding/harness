@@ -41,6 +41,7 @@ function getFolderBasename(repoPath: string): string {
 export interface PromptComposerProps {
   disabled?: boolean;
   isRunning?: boolean;
+  isSubmitting?: boolean;
   error?: string | null;
   repoPath?: string | null;
   onClearError?: () => void;
@@ -50,6 +51,7 @@ export interface PromptComposerProps {
 export function PromptComposer({
   disabled = false,
   isRunning = false,
+  isSubmitting = false,
   error = null,
   repoPath = null,
   onClearError,
@@ -102,7 +104,7 @@ export function PromptComposer({
   }, [activeEffort, selectedEffort]);
 
   const anchoredFolderName = repoPath ? getFolderBasename(repoPath) : null;
-  const isDisabled = disabled || isRunning;
+  const isDisabled = disabled || isSubmitting;
   const canSubmit = !isDisabled && value.trim().length > 0;
 
   React.useEffect(() => {
@@ -148,7 +150,7 @@ export function PromptComposer({
   }
 
   return (
-    <div className="sticky bottom-0 z-10 bg-background/95 pt-3 pb-2 backdrop-blur-xs">
+    <div className="bg-background/95 pt-3 pb-2 backdrop-blur-xs">
       {error && (
         <div
           role="alert"
@@ -188,7 +190,7 @@ export function PromptComposer({
           onKeyDown={handleKeyDown}
           placeholder={
             isRunning
-              ? "Orchestrator is working..."
+              ? "Send a follow-up to steer the orchestrator..."
               : "Send a message to this workstream..."
           }
           aria-label="Prompt"
@@ -224,13 +226,13 @@ export function PromptComposer({
             size="sm"
             disabled={!canSubmit}
             onClick={() => void submitPrompt()}
-            aria-label={isRunning ? "Running" : "Send prompt"}
+            aria-label={isSubmitting ? "Sending" : "Send prompt"}
             className="h-7 gap-1.5 px-2.5 text-xs"
           >
-            {isRunning ? (
+            {isSubmitting ? (
               <>
                 <Loader2 className="size-3.5 animate-spin" />
-                Running
+                Send
               </>
             ) : (
               <>

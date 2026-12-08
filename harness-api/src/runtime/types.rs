@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub enum RuntimeError {
     ApprovalNotFound,
     ThreadNotLoaded,
+    NoActiveTurn,
     ProcessFailed(String),
     ProtocolError(String),
 }
@@ -14,6 +15,7 @@ impl std::fmt::Display for RuntimeError {
         match self {
             Self::ApprovalNotFound => write!(f, "pending approval not found"),
             Self::ThreadNotLoaded => write!(f, "thread is not loaded in active runtime"),
+            Self::NoActiveTurn => write!(f, "no active turn to steer"),
             Self::ProcessFailed(msg) => write!(f, "codex runtime process error: {msg}"),
             Self::ProtocolError(msg) => write!(f, "codex protocol error: {msg}"),
         }

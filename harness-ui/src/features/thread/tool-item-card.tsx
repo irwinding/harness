@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  Brain,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -23,6 +24,11 @@ function getKindMeta(kind: string) {
       return { label: "Command", Icon: Terminal };
     case "file_change":
       return { label: "File change", Icon: FileCode2 };
+    case "reasoning":
+      return { label: "Reasoning", Icon: Brain };
+    case "mcp_tool_call":
+    case "dynamic_tool_call":
+      return { label: "Tool", Icon: Wrench };
     default:
       return {
         label: kind.replace(/_/g, " "),
@@ -35,9 +41,19 @@ export function ToolItemCard({ item }: ToolItemCardProps) {
   const [expanded, setExpanded] = useState(false);
 
   const { label, Icon } = getKindMeta(item.kind);
-  const title = item.command?.trim() || item.text?.trim() || label;
+  const isReasoning = item.kind === "reasoning";
+  const firstLine = item.text
+    ?.split("\n")
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  const title = isReasoning
+    ? firstLine || label
+    : item.command?.trim() || firstLine || label;
+
   const output = item.output?.trimEnd();
-  const hasOutput = Boolean(output);
+  const textBody = isReasoning ? item.text?.trim() : undefined;
+  const detailBody = output || textBody;
+  const hasDetail = Boolean(detailBody);
 
   const status = item.status ?? "completed";
   const isRunning = status === "in_progress" || status === "running";
@@ -50,12 +66,12 @@ export function ToolItemCard({ item }: ToolItemCardProps) {
     >
       <button
         type="button"
-        onClick={() => hasOutput && setExpanded((prev) => !prev)}
-        disabled={!hasOutput}
-        aria-expanded={hasOutput ? expanded : undefined}
+        onClick={() => hasDetail && setExpanded((prev) => !prev)}
+        disabled={!hasDetail}
+        aria-expanded={hasDetail ? expanded : undefined}
         className={cn(
           "flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs transition-colors",
-          hasOutput
+          hasDetail
             ? "cursor-pointer hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             : "cursor-default"
         )}
@@ -64,9 +80,15 @@ export function ToolItemCard({ item }: ToolItemCardProps) {
         <span className="shrink-0 font-medium text-muted-foreground">
           {label}
         </span>
-        <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
-          {title}
-        </code>
+        {isReasoning ? (
+          <span className="min-w-0 flex-1 truncate text-xs text-foreground">
+            {title}
+          </span>
+        ) : (
+          <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
+            {title}
+          </code>
+        )}
 
         <span className="flex shrink-0 items-center gap-1.5">
           {isRunning ? (
@@ -86,7 +108,7 @@ export function ToolItemCard({ item }: ToolItemCardProps) {
             </span>
           )}
 
-          {hasOutput &&
+          {hasDetail &&
             (expanded ? (
               <ChevronDown className="size-3.5 text-muted-foreground" />
             ) : (
@@ -95,11 +117,17 @@ export function ToolItemCard({ item }: ToolItemCardProps) {
         </span>
       </button>
 
-      {hasOutput && expanded && (
+      {hasDetail && expanded && (
         <div className="border-t border-border bg-muted/50">
-          <pre className="max-h-72 overflow-auto px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words">
-            {output}
-          </pre>
+          {isReasoning && !output ? (
+            <div className="max-h-72 overflow-auto px-3 py-2.5 text-xs leading-relaxed text-muted-foreground whitespace-pre-wrap break-words">
+              {detailBody}
+            </div>
+          ) : (
+            <pre className="max-h-72 overflow-auto px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words">
+              {detailBody}
+            </pre>
+          )}
         </div>
       )}
     </div>

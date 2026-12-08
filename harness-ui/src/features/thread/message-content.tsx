@@ -1,61 +1,172 @@
 import * as React from "react";
+import { Check, FileCode2 } from "lucide-react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
 
-interface Segment {
-  type: "text" | "codeblock";
-  content: string;
-  language?: string;
+function isExternalHref(href?: string): boolean {
+  if (!href) return false;
+  return /^https?:\/\//i.test(href) || /^mailto:/i.test(href);
 }
 
-function parseCodeBlocks(raw: string): Segment[] {
-  const segments: Segment[] = [];
-  const fenceRegex = /```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
+function LocalFileChip({
+  href,
+  children,
+}: {
+  href: string;
+  children: React.ReactNode;
+}) {
+  const [copied, setCopied] = React.useState(false);
 
-  while ((match = fenceRegex.exec(raw)) !== null) {
-    if (match.index > lastIndex) {
-      segments.push({
-        type: "text",
-        content: raw.slice(lastIndex, match.index),
-      });
+  React.useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  function handleCopy() {
+    if (!href) return;
+    void navigator.clipboard?.writeText(href).then(() => {
+      setCopied(true);
+    });
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      title={copied ? `Copied: ${href}` : href}
+      data-slot="local-file-chip"
+      className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-foreground transition-colors hover:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer align-baseline"
+    >
+      {copied ? (
+        <Check className="size-3 shrink-0 text-[var(--status-sage-fg)]" />
+      ) : (
+        <FileCode2 className="size-3 shrink-0 text-muted-foreground" />
+      )}
+      <span>{children}</span>
+    </button>
+  );
+}
+
+const markdownComponents: Components = {
+  h1: ({ children }) => (
+    <h1 className="mt-5 mb-2.5 text-lg font-semibold tracking-tight text-foreground first:mt-0">
+      {children}
+    </h1>
+  ),
+  h2: ({ children }) => (
+    <h2 className="mt-4 mb-2 text-base font-semibold tracking-tight text-foreground first:mt-0">
+      {children}
+    </h2>
+  ),
+  h3: ({ children }) => (
+    <h3 className="mt-3.5 mb-1.5 text-sm font-semibold text-foreground first:mt-0">
+      {children}
+    </h3>
+  ),
+  h4: ({ children }) => (
+    <h4 className="mt-3 mb-1 text-sm font-medium text-foreground first:mt-0">
+      {children}
+    </h4>
+  ),
+  p: ({ children }) => (
+    <p className="mb-3 leading-relaxed text-foreground last:mb-0">{children}</p>
+  ),
+  strong: ({ children }) => (
+    <strong className="font-semibold text-foreground">{children}</strong>
+  ),
+  em: ({ children }) => <em className="italic">{children}</em>,
+  ul: ({ children }) => (
+    <ul className="mb-3 list-disc space-y-1 pl-5 text-foreground last:mb-0">
+      {children}
+    </ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="mb-3 list-decimal space-y-1 pl-5 text-foreground last:mb-0">
+      {children}
+    </ol>
+  ),
+  li: ({ children }) => (
+    <li className="leading-relaxed [&>p]:mb-1 [&>p:last-child]:mb-0">
+      {children}
+    </li>
+  ),
+  blockquote: ({ children }) => (
+    <blockquote className="my-3 border-l-2 border-primary/60 pl-3.5 text-muted-foreground italic first:mt-0 last:mb-0">
+      {children}
+    </blockquote>
+  ),
+  hr: () => <hr className="my-4 border-0 border-t border-border" />,
+  table: ({ children }) => (
+    <div className="my-3 overflow-x-auto rounded-md border border-border first:mt-0 last:mb-0">
+      <table className="w-full border-collapse text-left text-xs">
+        {children}
+      </table>
+    </div>
+  ),
+  thead: ({ children }) => (
+    <thead className="border-b border-border bg-muted/60">{children}</thead>
+  ),
+  tbody: ({ children }) => (
+    <tbody className="divide-y divide-border">{children}</tbody>
+  ),
+  tr: ({ children }) => <tr>{children}</tr>,
+  th: ({ children }) => (
+    <th className="px-3 py-2 font-semibold text-foreground">{children}</th>
+  ),
+  td: ({ children }) => (
+    <td className="px-3 py-2 align-top text-foreground">{children}</td>
+  ),
+  pre: ({ children }) => {
+    let language: string | undefined;
+    let codeNode: React.ReactNode = children;
+
+    if (React.isValidElement(children)) {
+      const childProps = children.props as {
+        className?: string;
+        children?: React.ReactNode;
+      };
+      const match = /language-([a-zA-Z0-9_-]+)/.exec(childProps.className ?? "");
+      if (match) {
+        language = match[1];
+      }
+      codeNode = childProps.children;
     }
-    segments.push({
-      type: "codeblock",
-      language: match[1] || undefined,
-      content: match[2].replace(/\n$/, ""),
-    });
-    lastIndex = match.index + match[0].length;
-  }
 
-  if (lastIndex < raw.length) {
-    segments.push({
-      type: "text",
-      content: raw.slice(lastIndex),
-    });
-  }
-
-  return segments;
-}
-
-function renderInlineCode(text: string): React.ReactNode {
-  const parts = text.split(/(`[^`\n]+`)/g);
-  if (parts.length === 1) {
-    return text;
-  }
-  return parts.map((part, idx) => {
-    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+    return (
+      <div className="my-3 overflow-hidden rounded-md border border-border bg-muted/60 first:mt-0 last:mb-0">
+        {language && (
+          <div className="border-b border-border bg-muted/80 px-3 py-1 font-mono text-[11px] text-muted-foreground">
+            {language}
+          </div>
+        )}
+        <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-foreground">
+          <code>{codeNode}</code>
+        </pre>
+      </div>
+    );
+  },
+  code: ({ children }) => (
+    <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-foreground">
+      {children}
+    </code>
+  ),
+  a: ({ href, children }) => {
+    if (isExternalHref(href)) {
       return (
-        <code
-          key={idx}
-          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-foreground"
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-primary underline underline-offset-2 hover:opacity-80"
         >
-          {part.slice(1, -1)}
-        </code>
+          {children}
+        </a>
       );
     }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
-}
+    return <LocalFileChip href={href ?? ""}>{children}</LocalFileChip>;
+  },
+};
 
 export interface MessageContentProps {
   text: string;
@@ -63,48 +174,19 @@ export interface MessageContentProps {
 }
 
 export function MessageContent({ text, isStreaming }: MessageContentProps) {
-  const segments = React.useMemo(() => parseCodeBlocks(text), [text]);
-
   return (
-    <div className="space-y-3 text-sm leading-relaxed text-foreground">
-      {segments.map((segment, index) => {
-        if (segment.type === "codeblock") {
-          return (
-            <div
-              key={index}
-              className="overflow-hidden rounded-md border border-border bg-muted/60"
-            >
-              {segment.language && (
-                <div className="border-b border-border bg-muted/80 px-3 py-1 font-mono text-[11px] text-muted-foreground">
-                  {segment.language}
-                </div>
-              )}
-              <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-foreground">
-                <code>{segment.content}</code>
-              </pre>
-            </div>
-          );
-        }
-
-        const isLast = index === segments.length - 1;
-        return (
-          <div
-            key={index}
-            className="whitespace-pre-wrap break-words"
-          >
-            {renderInlineCode(segment.content)}
-            {isStreaming && isLast && (
-              <span
-                className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse rounded-[1px] bg-primary"
-                aria-hidden="true"
-              />
-            )}
-          </div>
-        );
-      })}
-      {segments.length === 0 && isStreaming && (
+    <div className="text-sm leading-relaxed text-foreground break-words">
+      {text.length > 0 && (
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={markdownComponents}
+        >
+          {text}
+        </ReactMarkdown>
+      )}
+      {isStreaming && (
         <span
-          className="inline-block h-3.5 w-1.5 animate-pulse rounded-[1px] bg-primary"
+          className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-[1px] bg-primary"
           aria-hidden="true"
         />
       )}

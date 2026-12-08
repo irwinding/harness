@@ -29,7 +29,12 @@ interface ThreadReducerState {
 type ThreadAction =
   | { type: "RESET"; scopeKey: string }
   | { type: "HYDRATE"; scopeKey: string; turns: ThreadTurn[] }
-  | { type: "OPTIMISTIC_USER_TURN"; tempTurnId: string; prompt: string }
+  | {
+      type: "OPTIMISTIC_USER_TURN";
+      tempTurnId: string;
+      prompt: string;
+      appendToActive?: boolean;
+    }
   | { type: "CONFIRM_USER_TURN"; tempTurnId: string; turnId: string }
   | { type: "ROLLBACK_USER_TURN"; tempTurnId: string }
   | { type: "SSE_EVENT"; event: WorkstreamSseEvent; orchestratorId: string }
@@ -280,20 +285,31 @@ function threadReducer(
     }
 
     case "OPTIMISTIC_USER_TURN": {
+      const optimisticEntry = {
+        type: "item" as const,
+        item: {
+          id: `optimistic-user-${action.tempTurnId}`,
+          kind: "user_message",
+          text: action.prompt,
+          status: "completed",
+        },
+      };
+      if (action.appendToActive && state.turns.length > 0) {
+        const lastIdx = state.turns.length - 1;
+        const lastTurn = state.turns[lastIdx];
+        if (lastTurn.status === "running" || lastTurn.status === "in_progress") {
+          const nextTurns = [...state.turns];
+          nextTurns[lastIdx] = {
+            ...lastTurn,
+            entries: [...lastTurn.entries, optimisticEntry],
+          };
+          return { ...state, turns: nextTurns };
+        }
+      }
       const nextTurn: TimelineTurn = {
         id: action.tempTurnId,
         status: "running",
-        entries: [
-          {
-            type: "item",
-            item: {
-              id: `optimistic-user-${action.tempTurnId}`,
-              kind: "user_message",
-              text: action.prompt,
-              status: "completed",
-            },
-          },
-        ],
+        entries: [optimisticEntry],
       };
       return {
         ...state,
@@ -306,10 +322,59 @@ function threadReducer(
         (t) => t.id === action.turnId
       );
       const tempIdx = state.turns.findIndex((t) => t.id === action.tempTurnId);
-      if (tempIdx === -1) return state;
+
+      if (tempIdx === -1) {
+        // Check if the optimistic user message was appended to an active turn (steering).
+        const optItemId = `optimistic-user-${action.tempTurnId}`;
+        const hostIdx = state.turns.findIndex((t) =>
+          t.entries.some((e) => e.type === "item" && e.item.id === optItemId)
+        );
+        if (hostIdx === -1 || state.turns[hostIdx].id === action.turnId) {
+          return state;
+        }
+        // Backend fell back to a new turn instead of steering the old one: move optimistic entry.
+        const hostTurn = state.turns[hostIdx];
+        const optEntry = hostTurn.entries.find(
+          (e) => e.type === "item" && e.item.id === optItemId
+        );
+        const cleanedHost = {
+          ...hostTurn,
+          entries: hostTurn.entries.filter(
+            (e) => !(e.type === "item" && e.item.id === optItemId)
+          ),
+        };
+        const nextTurns = state.turns.map((t, idx) =>
+          idx === hostIdx ? cleanedHost : t
+        );
+        if (!optEntry) return { ...state, turns: nextTurns };
+        if (existingRealIdx !== -1) {
+          const realTurn = nextTurns[existingRealIdx];
+          const alreadyHas = realTurn.entries.some(
+            (e) =>
+              e.type === "item" &&
+              e.item.kind === "user_message" &&
+              optEntry.type === "item" &&
+              e.item.text?.trim() === optEntry.item.text?.trim()
+          );
+          if (!alreadyHas) {
+            nextTurns[existingRealIdx] = {
+              ...realTurn,
+              entries: [optEntry, ...realTurn.entries],
+            };
+          }
+          return { ...state, turns: nextTurns };
+        }
+        return {
+          ...state,
+          turns: [
+            ...nextTurns,
+            { id: action.turnId, status: "running", entries: [optEntry] },
+          ],
+        };
+      }
 
       if (existingRealIdx !== -1 && existingRealIdx !== tempIdx) {
-        // SSE turn.started arrived before POST resolved — merge optimistic user entry in front.
+        // SSE turn.started arrived before POST resolved — merge non-duplicate entries.
         const tempTurn = state.turns[tempIdx];
         const realTurn = state.turns[existingRealIdx];
         const hasUserMsg = realTurn.entries.some(
@@ -334,11 +399,20 @@ function threadReducer(
       return { ...state, turns: nextTurns };
     }
 
-    case "ROLLBACK_USER_TURN":
+    case "ROLLBACK_USER_TURN": {
+      const optItemId = `optimistic-user-${action.tempTurnId}`;
       return {
         ...state,
-        turns: state.turns.filter((t) => t.id !== action.tempTurnId),
+        turns: state.turns
+          .filter((t) => t.id !== action.tempTurnId)
+          .map((t) => ({
+            ...t,
+            entries: t.entries.filter(
+              (e) => !(e.type === "item" && e.item.id === optItemId)
+            ),
+          })),
       };
+    }
 
     case "LOCAL_APPROVAL_RESOLVED":
       return {
@@ -614,6 +688,7 @@ export function useWorkstreamThread(workstreamId: string) {
         type: "OPTIMISTIC_USER_TURN",
         tempTurnId,
         prompt: request.prompt,
+        appendToActive: orchestrator?.status === "running",
       });
       if (orchestratorId) {
         updateCachedAgentStatus(orchestratorId, "running");
@@ -650,8 +725,8 @@ export function useWorkstreamThread(workstreamId: string) {
     [workstreamId]
   );
 
-  const isRunning =
-    orchestrator?.status === "running" || sendTurnMutation.isPending;
+  const isSubmitting = sendTurnMutation.isPending;
+  const isRunning = orchestrator?.status === "running" || isSubmitting;
 
   return {
     orchestrator,
@@ -663,6 +738,7 @@ export function useWorkstreamThread(workstreamId: string) {
     threadError: threadQuery.error,
     refetchThread: threadQuery.refetch,
     isRunning,
+    isSubmitting,
     sendPrompt: sendTurnMutation.mutateAsync,
     sendError: sendTurnMutation.error,
     clearSendError: sendTurnMutation.reset,
