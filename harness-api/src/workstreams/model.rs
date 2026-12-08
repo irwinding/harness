@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug)]
 pub enum WorkstreamError {
     InvalidName,
+    InvalidWorkspacePath(String),
     EmptyUpdate,
     InvalidApprovalDecision,
     NotFound,
@@ -52,6 +53,39 @@ impl WorkstreamName {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspacePath(String);
+
+impl WorkspacePath {
+    pub fn parse_optional(raw: Option<String>) -> Result<Option<Self>, WorkstreamError> {
+        let Some(raw) = raw else {
+            return Ok(None);
+        };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+
+        let canonical = std::fs::canonicalize(trimmed).map_err(|_| {
+            WorkstreamError::InvalidWorkspacePath(format!(
+                "workspace_path does not exist: {trimmed}"
+            ))
+        })?;
+
+        if !canonical.is_dir() {
+            return Err(WorkstreamError::InvalidWorkspacePath(format!(
+                "workspace_path must be a directory: {trimmed}"
+            )));
+        }
+
+        Ok(Some(Self(canonical.to_string_lossy().into_owned())))
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ApprovalDecision(ApprovalDecisionKind);
 
@@ -76,6 +110,12 @@ impl ApprovalDecision {
 #[derive(Deserialize)]
 pub struct CreateWorkstreamRequest {
     pub name: String,
+    pub workspace_path: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct PickDirectoryResponse {
+    pub path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -214,5 +254,56 @@ mod tests {
         .unwrap();
         assert_eq!(parsed.name.unwrap().into_inner(), "Updated Name");
         assert_eq!(parsed.status, Some(WorkstreamStatus::Archived));
+    }
+
+    #[test]
+    fn workspace_path_accepts_none_and_blank_as_scratchpad() {
+        assert_eq!(WorkspacePath::parse_optional(None).unwrap(), None);
+        assert_eq!(
+            WorkspacePath::parse_optional(Some("".to_string())).unwrap(),
+            None
+        );
+        assert_eq!(
+            WorkspacePath::parse_optional(Some("   \t\n ".to_string())).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn workspace_path_canonicalizes_existing_directory() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("harness-ws-path-test-{}", crate::shared::new_id()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let raw = format!("  {}  ", temp_dir.display());
+        let parsed = WorkspacePath::parse_optional(Some(raw)).unwrap().unwrap();
+        let expected = std::fs::canonicalize(&temp_dir)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(parsed.into_inner(), expected);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn workspace_path_rejects_missing_or_file_paths() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("harness-ws-path-err-{}", crate::shared::new_id()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let file_path = temp_dir.join("notes.txt");
+        std::fs::write(&file_path, "hello").unwrap();
+        let missing_path = temp_dir.join("does-not-exist");
+
+        assert!(matches!(
+            WorkspacePath::parse_optional(Some(missing_path.to_string_lossy().into_owned())),
+            Err(WorkstreamError::InvalidWorkspacePath(_))
+        ));
+        assert!(matches!(
+            WorkspacePath::parse_optional(Some(file_path.to_string_lossy().into_owned())),
+            Err(WorkstreamError::InvalidWorkspacePath(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

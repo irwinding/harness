@@ -29,6 +29,11 @@ export interface Agent {
 
 export interface CreateWorkstreamRequest {
   name: string;
+  workspace_path?: string;
+}
+
+export interface PickDirectoryResponse {
+  path: string | null;
 }
 
 export interface CreateWorkstreamResponse {
@@ -53,6 +58,12 @@ export function createWorkstream(
   return apiFetch<CreateWorkstreamResponse>("/workstreams", {
     method: "POST",
     body: JSON.stringify(input),
+  });
+}
+
+export function pickDirectory(): Promise<PickDirectoryResponse> {
+  return apiFetch<PickDirectoryResponse>("/fs/pick-directory", {
+    method: "POST",
   });
 }
 

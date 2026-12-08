@@ -860,3 +860,107 @@ async fn list_models_and_forward_model_and_effort_on_start_turn() {
     assert_eq!(recorded[0].model.as_deref(), Some("gpt-6.2-astra"));
     assert_eq!(recorded[0].effort.as_deref(), Some("xhigh"));
 }
+
+#[tokio::test]
+async fn create_workstreams_anchored_to_existing_directory_and_validate_paths() {
+    let app = TestApp::new();
+
+    let repo_dir = app.temp_dir.join("my-local-repo");
+    std::fs::create_dir_all(&repo_dir).expect("create repo dir");
+    let canonical_repo = std::fs::canonicalize(&repo_dir)
+        .expect("canonicalize repo dir")
+        .to_string_lossy()
+        .into_owned();
+
+    // 1. Create a workstream anchored to an existing directory
+    let (status, body) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({
+                "name": "Anchored 1",
+                "workspace_path": repo_dir.to_string_lossy()
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created_1: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(created_1["workstream"]["workspace_path"], canonical_repo);
+
+    // 2. Create a second workstream anchored to the SAME directory (UNIQUE relaxed)
+    let (status, body) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({
+                "name": "Anchored 2",
+                "workspace_path": format!("  {}  ", repo_dir.display())
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created_2: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(created_2["workstream"]["workspace_path"], canonical_repo);
+    assert_ne!(created_1["workstream"]["id"], created_2["workstream"]["id"]);
+
+    // Verify Codex runtime received the canonical repo path as cwd for both
+    let starts = app.mock_runtime.recorded_thread_starts();
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[0].config.cwd, canonical_repo);
+    assert_eq!(starts[1].config.cwd, canonical_repo);
+
+    // 3. Whitespace-only workspace_path falls back to a scratchpad directory
+    let (status, body) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({
+                "name": "Scratchpad fallback",
+                "workspace_path": "   "
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created_3: Value = serde_json::from_str(&body).unwrap();
+    let scratchpad_id = created_3["workstream"]["id"].as_str().unwrap();
+    let expected_scratchpad = app
+        .state
+        .workspaces_dir
+        .join(scratchpad_id)
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(
+        created_3["workstream"]["workspace_path"],
+        expected_scratchpad
+    );
+    assert!(std::path::Path::new(&expected_scratchpad).is_dir());
+
+    // 4. Reject non-existent path with 400 Bad Request
+    let missing_path = app.temp_dir.join("does-not-exist");
+    let (status, _) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({
+                "name": "Missing dir",
+                "workspace_path": missing_path.to_string_lossy()
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 5. Reject regular file path with 400 Bad Request
+    let file_path = app.temp_dir.join("not-a-dir.txt");
+    std::fs::write(&file_path, "hello").expect("write temp file");
+    let (status, _) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({
+                "name": "File path",
+                "workspace_path": file_path.to_string_lossy()
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

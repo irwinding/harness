@@ -21,4 +21,5 @@ pub fn router() -> Router<AppState> {
             "/workstreams/{workstream_id}/approvals/{request_id}",
             post(routes::resolve_approval),
         )
+        .route("/fs/pick-directory", post(routes::pick_directory))
 }

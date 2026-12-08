@@ -1,5 +1,5 @@
 use super::model::{
-    ApprovalDecision, CreateWorkstreamResponse, ResolveApprovalResponse, Workstream,
+    ApprovalDecision, CreateWorkstreamResponse, ResolveApprovalResponse, WorkspacePath, Workstream,
     WorkstreamError, WorkstreamName, WorkstreamStatus, WorkstreamUpdate,
 };
 use super::repo;
@@ -27,13 +27,19 @@ pub fn create_workstream(
     conn: &mut Connection,
     workspaces_dir: &Path,
     name: WorkstreamName,
+    workspace_path: Option<WorkspacePath>,
 ) -> Result<CreateWorkstreamResponse, WorkstreamError> {
     let ws_id = shared::new_id();
     let orch_id = shared::new_id();
     let now = shared::now_utc();
-    let workspace_path = workspaces_dir.join(&ws_id).to_string_lossy().into_owned();
-
-    fs::create_dir_all(&workspace_path).map_err(|e| WorkstreamError::Internal(e.to_string()))?;
+    let (workspace_path, created_scratchpad) = match workspace_path {
+        Some(anchored) => (anchored.into_inner(), false),
+        None => {
+            let path = workspaces_dir.join(&ws_id).to_string_lossy().into_owned();
+            fs::create_dir_all(&path).map_err(|e| WorkstreamError::Internal(e.to_string()))?;
+            (path, true)
+        }
+    };
 
     let workstream = Workstream {
         id: ws_id.clone(),
@@ -57,7 +63,9 @@ pub fn create_workstream(
     };
 
     if let Err(e) = repo::insert_with_orchestrator(conn, &workstream, &orchestrator) {
-        let _ = fs::remove_dir(&workspace_path);
+        if created_scratchpad {
+            let _ = fs::remove_dir(&workspace_path);
+        }
         return Err(WorkstreamError::Internal(e.to_string()));
     }
 
@@ -72,10 +80,11 @@ pub async fn create_workstream_with_runtime(
     runtime: &dyn CodexRuntime,
     workspaces_dir: &Path,
     name: WorkstreamName,
+    workspace_path: Option<WorkspacePath>,
 ) -> Result<CreateWorkstreamResponse, WorkstreamError> {
     let (mut created, permissions) = {
         let mut conn = db.lock().unwrap();
-        let created = create_workstream(&mut conn, workspaces_dir, name)?;
+        let created = create_workstream(&mut conn, workspaces_dir, name, workspace_path)?;
         let permissions = agents_repo::list_permissions(&conn, &created.orchestrator.id)
             .map_err(|e| WorkstreamError::Internal(e.to_string()))?;
         (created, permissions)
