@@ -8,6 +8,7 @@ export interface Workstream {
   id: string;
   name: string;
   workspace_path: string;
+  repo_path: string | null;
   status: WorkstreamStatus;
   created_at: string;
   updated_at: string;
@@ -29,6 +30,11 @@ export interface Agent {
 
 export interface CreateWorkstreamRequest {
   name: string;
+  repo_path: string;
+}
+
+export interface PickDirectoryResponse {
+  path: string | null;
 }
 
 export interface CreateWorkstreamResponse {
@@ -53,6 +59,12 @@ export function createWorkstream(
   return apiFetch<CreateWorkstreamResponse>("/workstreams", {
     method: "POST",
     body: JSON.stringify(input),
+  });
+}
+
+export function pickDirectory(): Promise<PickDirectoryResponse> {
+  return apiFetch<PickDirectoryResponse>("/fs/pick-directory", {
+    method: "POST",
   });
 }
 

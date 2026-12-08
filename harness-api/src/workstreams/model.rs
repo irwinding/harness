@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug)]
 pub enum WorkstreamError {
     InvalidName,
+    InvalidRepoPath(String),
     EmptyUpdate,
     InvalidApprovalDecision,
     NotFound,
@@ -52,6 +53,38 @@ impl WorkstreamName {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoPath(String);
+
+impl RepoPath {
+    pub fn parse(raw: Option<String>) -> Result<Self, WorkstreamError> {
+        let raw = raw
+            .ok_or_else(|| WorkstreamError::InvalidRepoPath("repo_path is required".to_string()))?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(WorkstreamError::InvalidRepoPath(
+                "repo_path cannot be empty".to_string(),
+            ));
+        }
+
+        let canonical = std::fs::canonicalize(trimmed).map_err(|_| {
+            WorkstreamError::InvalidRepoPath(format!("repo_path does not exist: {trimmed}"))
+        })?;
+
+        if !canonical.is_dir() {
+            return Err(WorkstreamError::InvalidRepoPath(format!(
+                "repo_path must be a directory: {trimmed}"
+            )));
+        }
+
+        Ok(Self(canonical.to_string_lossy().into_owned()))
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ApprovalDecision(ApprovalDecisionKind);
 
@@ -76,6 +109,12 @@ impl ApprovalDecision {
 #[derive(Deserialize)]
 pub struct CreateWorkstreamRequest {
     pub name: String,
+    pub repo_path: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct PickDirectoryResponse {
+    pub path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -124,6 +163,7 @@ pub struct Workstream {
     pub id: String,
     pub name: String,
     pub workspace_path: String,
+    pub repo_path: Option<String>,
     pub status: WorkstreamStatus,
     pub created_at: String,
     pub updated_at: String,
@@ -214,5 +254,61 @@ mod tests {
         .unwrap();
         assert_eq!(parsed.name.unwrap().into_inner(), "Updated Name");
         assert_eq!(parsed.status, Some(WorkstreamStatus::Archived));
+    }
+
+    #[test]
+    fn repo_path_rejects_none_and_blank() {
+        assert!(matches!(
+            RepoPath::parse(None),
+            Err(WorkstreamError::InvalidRepoPath(_))
+        ));
+        assert!(matches!(
+            RepoPath::parse(Some("".to_string())),
+            Err(WorkstreamError::InvalidRepoPath(_))
+        ));
+        assert!(matches!(
+            RepoPath::parse(Some("   \t\n ".to_string())),
+            Err(WorkstreamError::InvalidRepoPath(_))
+        ));
+    }
+
+    #[test]
+    fn repo_path_canonicalizes_existing_directory() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "harness-repo-path-test-{}",
+            crate::shared::new_id()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let raw = format!("  {}  ", temp_dir.display());
+        let parsed = RepoPath::parse(Some(raw)).unwrap();
+        let expected = std::fs::canonicalize(&temp_dir)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(parsed.into_inner(), expected);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn repo_path_rejects_missing_or_file_paths() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("harness-repo-path-err-{}", crate::shared::new_id()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let file_path = temp_dir.join("notes.txt");
+        std::fs::write(&file_path, "hello").unwrap();
+        let missing_path = temp_dir.join("does-not-exist");
+
+        assert!(matches!(
+            RepoPath::parse(Some(missing_path.to_string_lossy().into_owned())),
+            Err(WorkstreamError::InvalidRepoPath(_))
+        ));
+        assert!(matches!(
+            RepoPath::parse(Some(file_path.to_string_lossy().into_owned())),
+            Err(WorkstreamError::InvalidRepoPath(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

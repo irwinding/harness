@@ -9,16 +9,7 @@ use crate::runtime::{
 use crate::shared;
 use crate::workstreams::{repo as workstreams_repo, service as workstreams_service};
 use rusqlite::Connection;
-use std::fs;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-
-fn resolve_cwd(workspace_path: &str) -> String {
-    fs::canonicalize(workspace_path)
-        .unwrap_or_else(|_| PathBuf::from(workspace_path))
-        .to_string_lossy()
-        .into_owned()
-}
 
 pub fn spawn_worker(
     conn: &Connection,
@@ -59,7 +50,7 @@ pub async fn spawn_worker_with_runtime(
     name: AgentName,
     prompt: Option<PromptText>,
 ) -> Result<Agent, AgentError> {
-    let (mut worker, workspace_path, permissions) = {
+    let (mut worker, ws, permissions) = {
         let conn = db.lock().unwrap();
         let worker = spawn_worker(&conn, workstream_id, name)?;
         let ws = workstreams_repo::find_by_id(&conn, workstream_id)
@@ -67,10 +58,11 @@ pub async fn spawn_worker_with_runtime(
             .ok_or(AgentError::WorkstreamNotFound)?;
         let permissions = repo::list_permissions(&conn, &worker.id)
             .map_err(|e| AgentError::Internal(e.to_string()))?;
-        (worker, ws.workspace_path, permissions)
+        (worker, ws, permissions)
     };
 
-    let config = ThreadStartConfig::for_agent(resolve_cwd(&workspace_path), &permissions, None);
+    let (cwd, _, writable_roots) = workstreams_service::resolve_workstream_paths(&ws);
+    let config = ThreadStartConfig::for_agent(cwd, writable_roots, &permissions, None);
     let thread_id = runtime
         .start_thread(workstream_id, &worker.id, config)
         .await
@@ -174,7 +166,7 @@ pub async fn start_turn(
     prompt: PromptText,
     options: TurnOptions,
 ) -> Result<StartTurnResponse, AgentError> {
-    let (agent, workspace_path, permissions) = {
+    let (agent, ws, permissions) = {
         let conn = db.lock().unwrap();
         let agent = repo::find_by_id(&conn, agent_id)
             .map_err(|e| AgentError::Internal(e.to_string()))?
@@ -195,7 +187,7 @@ pub async fn start_turn(
         repo::update_status(&conn, &agent.id, AgentStatus::Running, &now)
             .map_err(|e| AgentError::Internal(e.to_string()))?;
 
-        (agent, ws.workspace_path, permissions)
+        (agent, ws, permissions)
     };
 
     runtime.publish_event(
@@ -207,15 +199,18 @@ pub async fn start_turn(
         },
     );
 
+    let (cwd, shared_workspace_path, writable_roots) =
+        workstreams_service::resolve_workstream_paths(&ws);
     let dev_instructions = if agent.role_name == "orchestrator" {
         Some(workstreams_service::orchestrator_developer_instructions(
             &agent.workstream_id,
+            &shared_workspace_path,
+            ws.repo_path.as_deref(),
         ))
     } else {
         None
     };
-    let config =
-        ThreadStartConfig::for_agent(resolve_cwd(&workspace_path), &permissions, dev_instructions);
+    let config = ThreadStartConfig::for_agent(cwd, writable_roots, &permissions, dev_instructions);
 
     let outcome: Result<(String, String), RuntimeError> = match agent.thread_id {
         None => match runtime

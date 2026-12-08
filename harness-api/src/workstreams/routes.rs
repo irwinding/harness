@@ -1,7 +1,7 @@
 use super::model::{
     ApprovalDecision, CreateWorkstreamRequest, CreateWorkstreamResponse, ListWorkstreamsQuery,
-    ResolveApprovalRequest, ResolveApprovalResponse, UpdateWorkstreamRequest, Workstream,
-    WorkstreamError, WorkstreamName, WorkstreamUpdate,
+    PickDirectoryResponse, RepoPath, ResolveApprovalRequest, ResolveApprovalResponse,
+    UpdateWorkstreamRequest, Workstream, WorkstreamError, WorkstreamName, WorkstreamUpdate,
 };
 use super::service;
 use crate::state::AppState;
@@ -21,6 +21,7 @@ fn map_err(err: WorkstreamError) -> (StatusCode, String) {
             StatusCode::BAD_REQUEST,
             "workstream name cannot be empty".to_string(),
         ),
+        WorkstreamError::InvalidRepoPath(msg) => (StatusCode::BAD_REQUEST, msg),
         WorkstreamError::EmptyUpdate => (
             StatusCode::BAD_REQUEST,
             "at least one of 'name' or 'status' must be provided".to_string(),
@@ -43,11 +44,13 @@ pub async fn create(
     Json(body): Json<CreateWorkstreamRequest>,
 ) -> Result<(StatusCode, Json<CreateWorkstreamResponse>), (StatusCode, String)> {
     let name = WorkstreamName::parse(body.name).map_err(map_err)?;
+    let repo_path = RepoPath::parse(body.repo_path).map_err(map_err)?;
     let created = service::create_workstream_with_runtime(
         &state.db,
         state.runtime.as_ref(),
         &state.workspaces_dir,
         name,
+        repo_path,
     )
     .await
     .map_err(map_err)?;
@@ -121,4 +124,47 @@ pub async fn resolve_approval(
     .await
     .map_err(map_err)?;
     Ok(Json(resolved))
+}
+
+#[cfg(target_os = "macos")]
+pub async fn pick_directory() -> Result<Json<PickDirectoryResponse>, (StatusCode, String)> {
+    let output = tokio::process::Command::new("osascript")
+        .arg("-e")
+        .arg(r#"tell application "System Events" to activate"#)
+        .arg("-e")
+        .arg(r#"POSIX path of (choose folder with prompt "Select workstream folder")"#)
+        .output()
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    if output.status.success() {
+        let raw = String::from_utf8_lossy(&output.stdout);
+        let trimmed = raw.trim();
+        let normalized = if trimmed.len() > 1 {
+            trimmed.trim_end_matches('/')
+        } else {
+            trimmed
+        };
+        let path = if normalized.is_empty() {
+            None
+        } else {
+            Some(normalized.to_string())
+        };
+        return Ok(Json(PickDirectoryResponse { path }));
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains("-128") || stderr.contains("User canceled") {
+        return Ok(Json(PickDirectoryResponse { path: None }));
+    }
+
+    Err((StatusCode::INTERNAL_SERVER_ERROR, stderr.trim().to_string()))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub async fn pick_directory() -> Result<Json<PickDirectoryResponse>, (StatusCode, String)> {
+    Err((
+        StatusCode::NOT_IMPLEMENTED,
+        "native folder picker is only supported on macOS".to_string(),
+    ))
 }

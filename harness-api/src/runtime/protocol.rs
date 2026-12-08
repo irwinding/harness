@@ -31,6 +31,13 @@ pub fn build_thread_start_request(id: u64, config: &ThreadStartConfig) -> Value 
         "sandbox": config.sandbox.as_codex_str(),
         "approvalPolicy": config.approval_policy,
     });
+    if !config.writable_roots.is_empty() {
+        params["config"] = json!({
+            "sandbox_workspace_write": {
+                "writable_roots": config.writable_roots,
+            }
+        });
+    }
     if let Some(instructions) = &config.developer_instructions {
         params["developerInstructions"] = Value::String(instructions.clone());
     }
@@ -49,6 +56,13 @@ pub fn build_thread_resume_request(id: u64, thread_id: &str, config: &ThreadStar
         "sandbox": config.sandbox.as_codex_str(),
         "approvalPolicy": config.approval_policy,
     });
+    if !config.writable_roots.is_empty() {
+        params["config"] = json!({
+            "sandbox_workspace_write": {
+                "writable_roots": config.writable_roots,
+            }
+        });
+    }
     if let Some(instructions) = &config.developer_instructions {
         params["developerInstructions"] = Value::String(instructions.clone());
     }
@@ -767,6 +781,36 @@ mod tests {
             history.turns[0].items[2].text.as_deref(),
             Some("Here are the crates...")
         );
+    }
+
+    #[test]
+    fn build_thread_requests_include_writable_roots_only_when_non_empty() {
+        let with_roots = ThreadStartConfig::for_agent(
+            "/repo".to_string(),
+            vec!["/workspaces/ws_1".to_string()],
+            &["workspace:write".to_string()],
+            Some("instructions".to_string()),
+        );
+        let start = build_thread_start_request(1, &with_roots);
+        assert_eq!(start["params"]["cwd"], "/repo");
+        assert_eq!(
+            start["params"]["config"]["sandbox_workspace_write"]["writable_roots"],
+            json!(["/workspaces/ws_1"])
+        );
+        let resume = build_thread_resume_request(2, "thr_1", &with_roots);
+        assert_eq!(
+            resume["params"]["config"]["sandbox_workspace_write"]["writable_roots"],
+            json!(["/workspaces/ws_1"])
+        );
+
+        let read_only = ThreadStartConfig::for_agent(
+            "/repo".to_string(),
+            vec!["/workspaces/ws_1".to_string()],
+            &["workspace:read".to_string()],
+            None,
+        );
+        let ro_start = build_thread_start_request(3, &read_only);
+        assert!(ro_start["params"].get("config").is_none());
     }
 
     #[test]

@@ -49,6 +49,7 @@ pub fn sandbox_from_permissions(permissions: &[String]) -> SandboxMode {
 #[derive(Debug, Clone)]
 pub struct ThreadStartConfig {
     pub cwd: String,
+    pub writable_roots: Vec<String>,
     pub sandbox: SandboxMode,
     pub approval_policy: String,
     pub developer_instructions: Option<String>,
@@ -57,12 +58,20 @@ pub struct ThreadStartConfig {
 impl ThreadStartConfig {
     pub fn for_agent(
         cwd: String,
+        writable_roots: Vec<String>,
         permissions: &[String],
         developer_instructions: Option<String>,
     ) -> Self {
+        let sandbox = sandbox_from_permissions(permissions);
+        let writable_roots = if sandbox == SandboxMode::WorkspaceWrite {
+            writable_roots
+        } else {
+            Vec::new()
+        };
         Self {
             cwd,
-            sandbox: sandbox_from_permissions(permissions),
+            writable_roots,
+            sandbox,
             approval_policy: "on-request".to_string(),
             developer_instructions,
         }

@@ -1,5 +1,5 @@
 use super::model::{
-    ApprovalDecision, CreateWorkstreamResponse, ResolveApprovalResponse, Workstream,
+    ApprovalDecision, CreateWorkstreamResponse, RepoPath, ResolveApprovalResponse, Workstream,
     WorkstreamError, WorkstreamName, WorkstreamStatus, WorkstreamUpdate,
 };
 use super::repo;
@@ -14,19 +14,57 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-pub fn orchestrator_developer_instructions(workstream_id: &str) -> String {
-    format!(
-        "You are the orchestrator agent for workstream {workstream_id}. \
-         You have read/write access to this workstream's isolated workspace. \
-         When parallel read-only inspection or research helps, call the `spawn_worker` MCP tool \
-         with a short worker `name` and focused `prompt`."
-    )
+pub fn resolve_workstream_paths(workstream: &Workstream) -> (String, String, Vec<String>) {
+    let canonical_workspace = fs::canonicalize(&workstream.workspace_path)
+        .unwrap_or_else(|_| PathBuf::from(&workstream.workspace_path))
+        .to_string_lossy()
+        .into_owned();
+
+    match &workstream.repo_path {
+        Some(repo_path) => {
+            let canonical_repo = fs::canonicalize(repo_path)
+                .unwrap_or_else(|_| PathBuf::from(repo_path))
+                .to_string_lossy()
+                .into_owned();
+            let writable_roots = if canonical_repo == canonical_workspace {
+                Vec::new()
+            } else {
+                vec![canonical_workspace.clone()]
+            };
+            (canonical_repo, canonical_workspace, writable_roots)
+        }
+        None => (canonical_workspace.clone(), canonical_workspace, Vec::new()),
+    }
+}
+
+pub fn orchestrator_developer_instructions(
+    workstream_id: &str,
+    shared_workspace_path: &str,
+    repo_path: Option<&str>,
+) -> String {
+    match repo_path {
+        Some(repo) => format!(
+            "You are the orchestrator agent for workstream {workstream_id}. \
+             Your working directory is the anchored repository at {repo}. \
+             Your workstream Shared File Space is at {shared_workspace_path} — store shared plans, \
+             hand-offs, and scratch artifacts there instead of polluting the repository. \
+             When parallel read-only inspection or research helps, call the `spawn_worker` MCP tool \
+             with a short worker `name` and focused `prompt`."
+        ),
+        None => format!(
+            "You are the orchestrator agent for workstream {workstream_id}. \
+             You have read/write access to this workstream's Shared File Space at {shared_workspace_path}. \
+             When parallel read-only inspection or research helps, call the `spawn_worker` MCP tool \
+             with a short worker `name` and focused `prompt`."
+        ),
+    }
 }
 
 pub fn create_workstream(
     conn: &mut Connection,
     workspaces_dir: &Path,
     name: WorkstreamName,
+    repo_path: RepoPath,
 ) -> Result<CreateWorkstreamResponse, WorkstreamError> {
     let ws_id = shared::new_id();
     let orch_id = shared::new_id();
@@ -39,6 +77,7 @@ pub fn create_workstream(
         id: ws_id.clone(),
         name: name.into_inner(),
         workspace_path: workspace_path.clone(),
+        repo_path: Some(repo_path.into_inner()),
         status: WorkstreamStatus::Active,
         created_at: now.clone(),
         updated_at: now.clone(),
@@ -72,24 +111,28 @@ pub async fn create_workstream_with_runtime(
     runtime: &dyn CodexRuntime,
     workspaces_dir: &Path,
     name: WorkstreamName,
+    repo_path: RepoPath,
 ) -> Result<CreateWorkstreamResponse, WorkstreamError> {
     let (mut created, permissions) = {
         let mut conn = db.lock().unwrap();
-        let created = create_workstream(&mut conn, workspaces_dir, name)?;
+        let created = create_workstream(&mut conn, workspaces_dir, name, repo_path)?;
         let permissions = agents_repo::list_permissions(&conn, &created.orchestrator.id)
             .map_err(|e| WorkstreamError::Internal(e.to_string()))?;
         (created, permissions)
     };
 
-    let cwd = fs::canonicalize(&created.workstream.workspace_path)
-        .unwrap_or_else(|_| PathBuf::from(&created.workstream.workspace_path))
-        .to_string_lossy()
-        .into_owned();
+    let (cwd, shared_workspace_path, writable_roots) =
+        resolve_workstream_paths(&created.workstream);
 
     let config = ThreadStartConfig::for_agent(
         cwd,
+        writable_roots,
         &permissions,
-        Some(orchestrator_developer_instructions(&created.workstream.id)),
+        Some(orchestrator_developer_instructions(
+            &created.workstream.id,
+            &shared_workspace_path,
+            created.workstream.repo_path.as_deref(),
+        )),
     );
 
     let thread_id = runtime
