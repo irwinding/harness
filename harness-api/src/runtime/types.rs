@@ -1,5 +1,5 @@
 use crate::agents::model::{Agent, AgentStatus};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeError {
@@ -167,7 +167,7 @@ impl ApprovalDecisionKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadItemView {
     pub id: String,
     pub kind: String,

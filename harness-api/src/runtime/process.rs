@@ -86,7 +86,7 @@ impl ThreadHistoryBuffer {
         );
     }
 
-    fn upsert_item(turn: &mut ThreadTurn, item: &ThreadItemView) {
+    fn upsert_item(turn: &mut ThreadTurn, item: &ThreadItemView) -> ThreadItemView {
         if item.kind == "user_message" {
             let synthetic_id = format!("user-{}", turn.id);
             if let Some(existing) = turn
@@ -103,7 +103,7 @@ impl ThreadHistoryBuffer {
                 if item.status.is_some() {
                     existing.status = item.status.clone();
                 }
-                return;
+                return existing.clone();
             }
         }
 
@@ -123,8 +123,10 @@ impl ThreadHistoryBuffer {
             if item.output.is_some() {
                 existing.output = item.output.clone();
             }
+            existing.clone()
         } else {
             turn.items.push(item.clone());
+            item.clone()
         }
     }
 
@@ -132,21 +134,30 @@ impl ThreadHistoryBuffer {
         &mut self,
         turn_id: Option<&str>,
         parsed: &protocol::ParsedNotification,
-    ) {
+    ) -> Option<PersistAction> {
         let thread_id = &parsed.thread_id;
         if thread_id.is_empty() {
-            return;
+            return None;
         }
         let turns = self.turns_by_thread.entry(thread_id.clone()).or_default();
 
         match &parsed.event {
             WorkstreamEvent::TurnStarted { turn_id, .. } => {
-                Self::find_or_create_turn_mut(turns, Some(turn_id.as_str()));
+                let turn = Self::find_or_create_turn_mut(turns, Some(turn_id.as_str()));
+                Some(PersistAction::TurnStarted {
+                    turn_id: turn.id.clone(),
+                    status: "running".to_string(),
+                })
             }
             WorkstreamEvent::ItemStarted { item, .. }
             | WorkstreamEvent::ItemCompleted { item, .. } => {
                 let turn = Self::find_or_create_turn_mut(turns, turn_id);
-                Self::upsert_item(turn, item);
+                let merged = Self::upsert_item(turn, item);
+                Some(PersistAction::UpsertItem {
+                    turn_id: turn.id.clone(),
+                    turn_status: turn.status.clone(),
+                    item: merged,
+                })
             }
             WorkstreamEvent::MessageDelta { item_id, delta, .. } => {
                 let turn = Self::find_or_create_turn_mut(turns, turn_id);
@@ -165,6 +176,7 @@ impl ThreadHistoryBuffer {
                         output: None,
                     });
                 }
+                None
             }
             WorkstreamEvent::TurnCompleted { turn_id, .. } => {
                 let turn = Self::find_or_create_turn_mut(turns, Some(turn_id.as_str()));
@@ -173,14 +185,29 @@ impl ThreadHistoryBuffer {
                 } else {
                     "completed".to_string()
                 };
+                Some(PersistAction::FlushTurn(turn.clone()))
             }
             WorkstreamEvent::TurnError { .. } if parsed.is_terminal_error => {
                 let turn = Self::find_or_create_turn_mut(turns, turn_id);
                 turn.status = "failed".to_string();
+                Some(PersistAction::FlushTurn(turn.clone()))
             }
-            _ => {}
+            _ => None,
         }
     }
+}
+
+enum PersistAction {
+    TurnStarted {
+        turn_id: String,
+        status: String,
+    },
+    UpsertItem {
+        turn_id: String,
+        turn_status: String,
+        item: ThreadItemView,
+    },
+    FlushTurn(ThreadTurn),
 }
 
 fn is_unsupported_protocol_error(msg: &str) -> bool {
@@ -188,6 +215,13 @@ fn is_unsupported_protocol_error(msg: &str) -> bool {
     lower.contains("-32601")
         || lower.contains("not supported")
         || lower.contains("method not found")
+}
+
+fn is_thread_not_loaded_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("thread not loaded")
+        || lower.contains("thread is not loaded")
+        || lower.contains("no rollout found")
 }
 
 struct PendingApproval {
@@ -554,9 +588,65 @@ fn spawn_stdout_reader(
                         &params,
                     ) {
                         let turn_id = params.get("turnId").and_then(Value::as_str);
-                        {
+                        let persist_action = {
                             let mut histories = thread_histories.lock().unwrap();
-                            histories.record_notification(turn_id, &parsed);
+                            histories.record_notification(turn_id, &parsed)
+                        };
+                        if !agent_id.is_empty()
+                            && let Some(action) = persist_action
+                        {
+                            let now = shared::now_utc();
+                            let conn = db.lock().unwrap();
+                            match action {
+                                PersistAction::TurnStarted { turn_id, status } => {
+                                    let _ = agents_repo::upsert_turn(
+                                        &conn,
+                                        &turn_id,
+                                        &agent_id,
+                                        &parsed.thread_id,
+                                        &status,
+                                        &now,
+                                    );
+                                }
+                                PersistAction::UpsertItem {
+                                    turn_id,
+                                    turn_status,
+                                    item,
+                                } => {
+                                    let _ = agents_repo::upsert_turn(
+                                        &conn,
+                                        &turn_id,
+                                        &agent_id,
+                                        &parsed.thread_id,
+                                        &turn_status,
+                                        &now,
+                                    );
+                                    let _ = agents_repo::upsert_turn_item(
+                                        &conn, &turn_id, &agent_id, &item, &now,
+                                    );
+                                }
+                                PersistAction::FlushTurn(turn) => {
+                                    let _ = agents_repo::upsert_turn(
+                                        &conn,
+                                        &turn.id,
+                                        &agent_id,
+                                        &parsed.thread_id,
+                                        &turn.status,
+                                        &now,
+                                    );
+                                    for item in &turn.items {
+                                        let _ = agents_repo::upsert_turn_item(
+                                            &conn, &turn.id, &agent_id, item, &now,
+                                        );
+                                    }
+                                    let _ = agents_repo::update_turn_status(
+                                        &conn,
+                                        &turn.id,
+                                        &turn.status,
+                                        &now,
+                                    );
+                                }
+                            }
                         }
                         if parsed.turn_completed || parsed.is_terminal_error {
                             let next_status = if parsed.turn_failed || parsed.is_terminal_error {
@@ -775,7 +865,17 @@ impl CodexRuntime for ProcessCodexRuntime {
                 }
                 Ok(history)
             }
-            Err(RuntimeError::ProtocolError(msg)) if is_unsupported_protocol_error(&msg) => {
+            Err(RuntimeError::ThreadNotLoaded) => {
+                let turns = self.thread_histories.lock().unwrap().turns_for(thread_id);
+                Ok(ThreadHistory {
+                    agent_id: agent_id.to_string(),
+                    thread_id: Some(thread_id.to_string()),
+                    turns,
+                })
+            }
+            Err(RuntimeError::ProtocolError(msg))
+                if is_unsupported_protocol_error(&msg) || is_thread_not_loaded_error(&msg) =>
+            {
                 let turns = self.thread_histories.lock().unwrap().turns_for(thread_id);
                 Ok(ThreadHistory {
                     agent_id: agent_id.to_string(),
@@ -1091,5 +1191,20 @@ mod tests {
         ));
         assert!(is_unsupported_protocol_error("Method not found"));
         assert!(!is_unsupported_protocol_error("thread not found"));
+    }
+
+    #[test]
+    fn detects_thread_not_loaded_errors() {
+        assert!(is_thread_not_loaded_error("thread not loaded"));
+        assert!(is_thread_not_loaded_error(
+            "-32000: Thread Not Loaded: thr_1"
+        ));
+        assert!(is_thread_not_loaded_error(
+            "thread is not loaded in active runtime"
+        ));
+        assert!(is_thread_not_loaded_error(
+            "no rollout found for thread thr_1"
+        ));
+        assert!(!is_thread_not_loaded_error("permission denied"));
     }
 }

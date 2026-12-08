@@ -1178,3 +1178,156 @@ async fn create_workstreams_anchored_to_existing_directory_and_validate_paths() 
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn get_agent_thread_returns_persisted_history_after_restart() {
+    let app = TestApp::new();
+
+    let (status, ws_body) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({ "name": "Restart persistence", "repo_path": app.repo_path() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: Value = serde_json::from_str(&ws_body).unwrap();
+    let orch_id = created["orchestrator"]["id"].as_str().unwrap();
+
+    // Start a turn so the user message and turn row are persisted in SQLite
+    let (status, turn_body) = app
+        .request(
+            "POST",
+            &format!("/agents/{orch_id}/turns"),
+            Some(json!({ "prompt": "Remember this across restart" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let started: Value = serde_json::from_str(&turn_body).unwrap();
+    let turn_id = started["turn_id"].as_str().unwrap();
+
+    // Persist an assistant reply and mark the turn completed in SQLite (as ProcessCodexRuntime does)
+    {
+        let conn = app.state.db.lock().unwrap();
+        let now = shared::now_utc();
+        agents::repo::upsert_turn_item(
+            &conn,
+            turn_id,
+            orch_id,
+            &harness_api::runtime::ThreadItemView {
+                id: "msg_persisted_1".to_string(),
+                kind: "agent_message".to_string(),
+                text: Some("Persisted assistant reply".to_string()),
+                command: None,
+                status: None,
+                output: None,
+            },
+            &now,
+        )
+        .unwrap();
+        agents::repo::update_turn_status(&conn, turn_id, "completed", &now).unwrap();
+    }
+
+    // Simulate a server restart: clear runtime threads and force ThreadNotLoaded on unloaded reads
+    app.mock_runtime.reset_for_restart();
+    app.mock_runtime.set_fail_read_when_unloaded(true);
+
+    let (status, thread_body) = app
+        .request("GET", &format!("/agents/{orch_id}/thread"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let history: Value = serde_json::from_str(&thread_body).unwrap();
+    let turns = history["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0]["id"], turn_id);
+    assert_eq!(turns[0]["status"], "completed");
+    let items = turns[0]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["kind"], "user_message");
+    assert_eq!(items[0]["text"], "Remember this across restart");
+    assert_eq!(items[1]["kind"], "agent_message");
+    assert_eq!(items[1]["text"], "Persisted assistant reply");
+}
+
+#[tokio::test]
+async fn start_turn_falls_back_to_start_thread_when_resume_has_no_rollout() {
+    let app = TestApp::new();
+
+    let (status, ws_body) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({ "name": "Rollout fallback", "repo_path": app.repo_path() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: Value = serde_json::from_str(&ws_body).unwrap();
+    let orch_id = created["orchestrator"]["id"].as_str().unwrap();
+    let old_thread_id = created["orchestrator"]["thread_id"].as_str().unwrap();
+
+    // First turn succeeds on the original thread
+    let (status, first_body) = app
+        .request(
+            "POST",
+            &format!("/agents/{orch_id}/turns"),
+            Some(json!({ "prompt": "Turn before restart" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let first_turn: Value = serde_json::from_str(&first_body).unwrap();
+    let first_turn_id = first_turn["turn_id"].as_str().unwrap();
+
+    // Mark agent idle/done so a second turn can start
+    {
+        let conn = app.state.db.lock().unwrap();
+        let now = shared::now_utc();
+        agents::repo::update_status(&conn, orch_id, agents::model::AgentStatus::Done, &now)
+            .unwrap();
+        agents::repo::update_turn_status(&conn, first_turn_id, "completed", &now).unwrap();
+    }
+
+    // Simulate server restart where Codex has no rollout for the old thread ID
+    app.mock_runtime.reset_for_restart();
+    app.mock_runtime.fail_resume_for(
+        old_thread_id,
+        harness_api::runtime::RuntimeError::ProtocolError(
+            "-32000: no rollout found for thread".to_string(),
+        ),
+    );
+
+    // Second turn should fall back to start_thread, persist the new thread_id, and run the turn
+    let (status, second_body) = app
+        .request(
+            "POST",
+            &format!("/agents/{orch_id}/turns"),
+            Some(json!({ "prompt": "Turn after restart" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let second_turn: Value = serde_json::from_str(&second_body).unwrap();
+    let new_thread_id = second_turn["thread_id"].as_str().unwrap();
+    assert_ne!(new_thread_id, old_thread_id);
+
+    // Verify new thread_id was persisted in SQLite
+    let (status, detail_body) = app
+        .request("GET", &format!("/agents/{orch_id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let detail: Value = serde_json::from_str(&detail_body).unwrap();
+    assert_eq!(detail["agent"]["thread_id"], new_thread_id);
+
+    // Verify GET /agents/{id}/thread merges the historical turn from SQLite + the new live turn
+    let (status, thread_body) = app
+        .request("GET", &format!("/agents/{orch_id}/thread"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let history: Value = serde_json::from_str(&thread_body).unwrap();
+    assert_eq!(history["thread_id"], new_thread_id);
+    let turns = history["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0]["id"], first_turn_id);
+    assert_eq!(turns[0]["items"][0]["text"], "Turn before restart");
+    assert_eq!(turns[1]["id"], second_turn["turn_id"]);
+    assert_eq!(turns[1]["items"][0]["text"], "Turn after restart");
+}

@@ -48,6 +48,8 @@ struct MockState {
     started_threads: Vec<RecordedThreadStart>,
     started_turns: Vec<RecordedTurnStart>,
     resumed_threads: Vec<String>,
+    resume_failures: HashMap<String, RuntimeError>,
+    fail_read_when_unloaded: bool,
     shutdown_workstreams: Vec<String>,
     channels: HashMap<String, broadcast::Sender<WorkstreamEvent>>,
 }
@@ -88,6 +90,27 @@ impl MockCodexRuntime {
     /// Simulate unloading threads (e.g., server restart) to test lazy `thread/resume`.
     pub fn unload_all_threads(&self) {
         self.state.lock().unwrap().loaded_threads.clear();
+    }
+
+    /// Simulate a full server restart: clear both loaded threads and in-memory turn history.
+    pub fn reset_for_restart(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.loaded_threads.clear();
+        state.threads.clear();
+    }
+
+    /// Force `resume_thread` for a specific `thread_id` to fail with `err`.
+    pub fn fail_resume_for(&self, thread_id: &str, err: RuntimeError) {
+        self.state
+            .lock()
+            .unwrap()
+            .resume_failures
+            .insert(thread_id.to_string(), err);
+    }
+
+    /// Force `read_thread` to return `RuntimeError::ThreadNotLoaded` when a thread is not loaded.
+    pub fn set_fail_read_when_unloaded(&self, enabled: bool) {
+        self.state.lock().unwrap().fail_read_when_unloaded = enabled;
     }
 
     /// Register a pending approval and broadcast `approval.requested`.
@@ -203,6 +226,9 @@ impl CodexRuntime for MockCodexRuntime {
         _config: ThreadStartConfig,
     ) -> Result<String, RuntimeError> {
         let mut state = self.state.lock().unwrap();
+        if let Some(err) = state.resume_failures.get(thread_id).cloned() {
+            return Err(err);
+        }
         state.loaded_threads.insert(thread_id.to_string());
         state.resumed_threads.push(thread_id.to_string());
         Ok(thread_id.to_string())
@@ -215,6 +241,9 @@ impl CodexRuntime for MockCodexRuntime {
         thread_id: &str,
     ) -> Result<ThreadHistory, RuntimeError> {
         let state = self.state.lock().unwrap();
+        if state.fail_read_when_unloaded && !state.loaded_threads.contains(thread_id) {
+            return Err(RuntimeError::ThreadNotLoaded);
+        }
         let turns = state.threads.get(thread_id).cloned().unwrap_or_default();
         Ok(ThreadHistory {
             agent_id: agent_id.to_string(),
