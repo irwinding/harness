@@ -12,7 +12,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -270,16 +269,9 @@ function TicketDetailPage() {
 
       {/* Delete confirmation dialog */}
       <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <DialogContent>
+        <DialogContent aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle>Delete {ticket.key}?</DialogTitle>
-            <DialogDescription>
-              This permanently removes the ticket from SQLite and deletes{" "}
-              <code className="rounded bg-muted px-1 py-0.5 text-xs">
-                {ticket.file_path}
-              </code>{" "}
-              from disk.
-            </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button

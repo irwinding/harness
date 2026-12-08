@@ -94,8 +94,7 @@ export function SpecEditor({
       TaskList,
       TaskItem.configure({ nested: true }),
       Placeholder.configure({
-        placeholder:
-          "Write the specification in rich text or Markdown... Use # headings, - [ ] checklists, and ``` code blocks.",
+        placeholder: "Write specification...",
       }),
       Markdown.configure({
         html: false,
@@ -445,7 +444,7 @@ export function SpecEditor({
             lastEmittedRef.current = e.target.value;
             onChange(e.target.value);
           }}
-          placeholder="# Specification&#10;&#10;Write canonical Markdown here..."
+          placeholder="Write Markdown..."
           spellCheck={false}
           className={cn(
             "min-h-[380px] w-full resize-y bg-background/40 px-6 py-5 font-mono text-foreground outline-none",

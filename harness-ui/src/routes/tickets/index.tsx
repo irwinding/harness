@@ -6,7 +6,6 @@ import { AlertCircle, FileText, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
-  CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
@@ -46,19 +45,10 @@ function TicketsListPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-            Tickets
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Local-first Markdown specs and issues stored in{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 text-xs">
-              tickets/
-            </code>
-            .
-          </p>
-        </div>
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+          Tickets
+        </h1>
 
         <Button size="sm" asChild>
           <Link to="/tickets/new">
@@ -134,17 +124,11 @@ function TicketsListPage() {
               <div className="flex size-10 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
                 <FileText className="size-5" />
               </div>
-              <div>
-                <CardTitle>
-                  {statusFilter === "all"
-                    ? "No tickets yet"
-                    : `No ${FILTER_PILLS.find((p) => p.value === statusFilter)?.label.toLowerCase()} tickets`}
-                </CardTitle>
-                <CardDescription className="mt-1">
-                  Create a ticket to write its spec in TipTap and save it as a
-                  local Markdown file.
-                </CardDescription>
-              </div>
+              <CardTitle>
+                {statusFilter === "all"
+                  ? "No tickets yet"
+                  : `No ${FILTER_PILLS.find((p) => p.value === statusFilter)?.label.toLowerCase()} tickets`}
+              </CardTitle>
             </div>
           </CardHeader>
           <CardFooter className="border-t border-border pt-4">
