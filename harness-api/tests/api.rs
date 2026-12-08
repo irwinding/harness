@@ -1361,3 +1361,255 @@ async fn start_turn_falls_back_to_start_thread_when_resume_has_no_rollout() {
     assert_eq!(turns[1]["id"], second_turn["turn_id"]);
     assert_eq!(turns[1]["items"][0]["text"], "Turn after restart");
 }
+
+#[tokio::test]
+async fn workstream_files_list_sorts_filters_and_rejects_traversal() {
+    let app = TestApp::new();
+
+    let (status, body) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({ "name": "Files WS", "repo_path": app.repo_path() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: Value = serde_json::from_str(&body).unwrap();
+    let ws_id = created["workstream"]["id"].as_str().unwrap();
+    let ws_path = PathBuf::from(created["workstream"]["workspace_path"].as_str().unwrap());
+
+    // Populate shared workspace with dirs, files, ignored dirs, and nested files
+    std::fs::create_dir_all(ws_path.join("zeta-dir")).unwrap();
+    std::fs::create_dir_all(ws_path.join("alpha-dir")).unwrap();
+    std::fs::create_dir_all(ws_path.join(".git")).unwrap();
+    std::fs::create_dir_all(ws_path.join("node_modules")).unwrap();
+    std::fs::create_dir_all(ws_path.join("target")).unwrap();
+    std::fs::create_dir_all(ws_path.join("dist")).unwrap();
+    std::fs::create_dir_all(ws_path.join(".tanstack")).unwrap();
+    std::fs::write(ws_path.join("notes.md"), "# Notes\n").unwrap();
+    std::fs::write(ws_path.join("a-plan.md"), "plan").unwrap();
+    std::fs::write(ws_path.join("alpha-dir/child.txt"), "inside").unwrap();
+
+    // Symlink pointing outside workspace
+    let outside_dir = app.temp_dir.join("outside-secret");
+    std::fs::create_dir_all(&outside_dir).unwrap();
+    std::fs::write(outside_dir.join("secret.txt"), "top secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside_dir, ws_path.join("escape-link")).unwrap();
+
+    // Root listing: dirs first (sorted), then files (sorted), ignored dirs & escaping symlinks skipped
+    let (status, list_body) = app
+        .request("GET", &format!("/workstreams/{ws_id}/files"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let listed: Value = serde_json::from_str(&list_body).unwrap();
+    assert_eq!(listed["root"], "shared");
+    assert_eq!(listed["path"], "");
+    let entries = listed["entries"].as_array().unwrap();
+    let names: Vec<&str> = entries
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        vec!["alpha-dir", "zeta-dir", "a-plan.md", "notes.md"]
+    );
+    assert_eq!(entries[0]["kind"], "dir");
+    assert!(entries[0]["size"].is_null());
+    assert_eq!(entries[2]["kind"], "file");
+    assert_eq!(entries[2]["size"], 4);
+
+    // Subdirectory listing
+    let (status, sub_body) = app
+        .request(
+            "GET",
+            &format!("/workstreams/{ws_id}/files?path=alpha-dir"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let sub: Value = serde_json::from_str(&sub_body).unwrap();
+    assert_eq!(sub["path"], "alpha-dir");
+    assert_eq!(sub["entries"][0]["path"], "alpha-dir/child.txt");
+
+    // Traversal with .. returns 400
+    let (status, _) = app
+        .request(
+            "GET",
+            &format!("/workstreams/{ws_id}/files?path=../repo"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Symlink escape returns 400
+    #[cfg(unix)]
+    {
+        let (status, _) = app
+            .request(
+                "GET",
+                &format!("/workstreams/{ws_id}/files?path=escape-link"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    // Missing directory returns 404
+    let (status, _) = app
+        .request(
+            "GET",
+            &format!("/workstreams/{ws_id}/files?path=does-not-exist"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Missing workstream returns 404
+    let (status, _) = app
+        .request("GET", "/workstreams/nonexistent-ws/files", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn workstream_file_content_supports_shared_repo_binary_truncation_and_containment() {
+    let app = TestApp::new();
+
+    let (status, body) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({ "name": "Content WS", "repo_path": app.repo_path() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: Value = serde_json::from_str(&body).unwrap();
+    let ws_id = created["workstream"]["id"].as_str().unwrap();
+    let ws_path = PathBuf::from(created["workstream"]["workspace_path"].as_str().unwrap());
+
+    // Shared text file, binary file, and oversized (>512 KiB) file
+    std::fs::write(ws_path.join("spec.md"), "line 1\nline 2\n").unwrap();
+    std::fs::write(
+        ws_path.join("image.bin"),
+        [0x89, 0x50, 0x4e, 0x47, 0x00, 0x01],
+    )
+    .unwrap();
+    let big_bytes = vec![b'x'; 512 * 1024 + 64];
+    std::fs::write(ws_path.join("large.log"), &big_bytes).unwrap();
+
+    // Repo file
+    let repo_file = app.repo_dir.join("src_main.rs");
+    std::fs::write(&repo_file, "fn main() {}\n").unwrap();
+    let repo_file_abs = std::fs::canonicalize(&repo_file)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    // Outside file
+    let outside_file = app.temp_dir.join("outside.txt");
+    std::fs::write(&outside_file, "forbidden").unwrap();
+    let outside_abs = std::fs::canonicalize(&outside_file)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    // Read shared file by relative path
+    let (status, resp_body) = app
+        .request(
+            "GET",
+            &format!("/workstreams/{ws_id}/files/content?path=spec.md"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let resp: Value = serde_json::from_str(&resp_body).unwrap();
+    assert_eq!(resp["root"], "shared");
+    assert_eq!(resp["path"], "spec.md");
+    assert_eq!(resp["truncated"], false);
+    assert_eq!(resp["is_binary"], false);
+    assert_eq!(resp["content"], "line 1\nline 2\n");
+
+    // Read repo file by abs_path
+    let (status, resp_body) = app
+        .request(
+            "GET",
+            &format!("/workstreams/{ws_id}/files/content?abs_path={repo_file_abs}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let resp: Value = serde_json::from_str(&resp_body).unwrap();
+    assert_eq!(resp["root"], "repo");
+    assert_eq!(resp["path"], "src_main.rs");
+    assert_eq!(resp["abs_path"], repo_file_abs);
+    assert_eq!(resp["content"], "fn main() {}\n");
+
+    // Outside abs_path returns 400
+    let (status, _) = app
+        .request(
+            "GET",
+            &format!("/workstreams/{ws_id}/files/content?abs_path={outside_abs}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Binary file detection
+    let (status, resp_body) = app
+        .request(
+            "GET",
+            &format!("/workstreams/{ws_id}/files/content?path=image.bin"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let resp: Value = serde_json::from_str(&resp_body).unwrap();
+    assert_eq!(resp["is_binary"], true);
+    assert!(resp["content"].is_null());
+
+    // Truncation at 512 KiB
+    let (status, resp_body) = app
+        .request(
+            "GET",
+            &format!("/workstreams/{ws_id}/files/content?path=large.log"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let resp: Value = serde_json::from_str(&resp_body).unwrap();
+    assert_eq!(resp["truncated"], true);
+    assert_eq!(resp["is_binary"], false);
+    assert_eq!(resp["size"], 512 * 1024 + 64);
+    assert_eq!(resp["content"].as_str().unwrap().len(), 512 * 1024);
+
+    // Missing file returns 404
+    let (status, _) = app
+        .request(
+            "GET",
+            &format!("/workstreams/{ws_id}/files/content?path=missing.md"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // open-in-ide rejects outside path with 400 and missing file with 404
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/workstreams/{ws_id}/files/open-in-ide"),
+            Some(json!({ "abs_path": outside_abs })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let missing_abs = app.repo_dir.join("no_such_file.rs");
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/workstreams/{ws_id}/files/open-in-ide"),
+            Some(json!({ "abs_path": missing_abs.to_string_lossy() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

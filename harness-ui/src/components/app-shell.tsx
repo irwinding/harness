@@ -262,9 +262,13 @@ export function AppShell({ children }: AppShellProps) {
         </div>
       </aside>
 
-      <main className="flex-1">
-        <div className="mx-auto w-full max-w-5xl px-8 py-8">{children}</div>
-      </main>
+      {/^\/workstreams\/[^/]+$/.test(pathname) ? (
+        <main className="flex min-w-0 flex-1">{children}</main>
+      ) : (
+        <main className="flex-1">
+          <div className="mx-auto w-full max-w-5xl px-8 py-8">{children}</div>
+        </main>
+      )}
 
       {contextMenu && (
         <WorkstreamContextMenu
