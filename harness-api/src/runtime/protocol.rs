@@ -202,6 +202,29 @@ pub fn build_turn_start_request(
     })
 }
 
+pub fn build_turn_steer_request(
+    id: u64,
+    thread_id: &str,
+    expected_turn_id: &str,
+    prompt: &str,
+) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "turn/steer",
+        "params": {
+            "threadId": thread_id,
+            "expectedTurnId": expected_turn_id,
+            "input": [
+                {
+                    "type": "text",
+                    "text": prompt,
+                }
+            ]
+        }
+    })
+}
+
 pub fn request_id_to_string(id: &Value) -> String {
     match id {
         Value::String(s) => s.clone(),
@@ -770,6 +793,18 @@ mod tests {
         let with = build_turn_start_request(2, "thr_1", "Hello", Some("gpt-6.2-sol"), Some("high"));
         assert_eq!(with["params"]["model"], "gpt-6.2-sol");
         assert_eq!(with["params"]["effort"], "high");
+    }
+
+    #[test]
+    fn build_turn_steer_request_formats_params() {
+        let req = build_turn_steer_request(9, "thr_1", "turn_42", "Also check tests");
+        assert_eq!(req["jsonrpc"], "2.0");
+        assert_eq!(req["id"], 9);
+        assert_eq!(req["method"], "turn/steer");
+        assert_eq!(req["params"]["threadId"], "thr_1");
+        assert_eq!(req["params"]["expectedTurnId"], "turn_42");
+        assert_eq!(req["params"]["input"][0]["type"], "text");
+        assert_eq!(req["params"]["input"][0]["text"], "Also check tests");
     }
 
     #[test]

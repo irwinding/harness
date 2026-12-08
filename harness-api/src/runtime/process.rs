@@ -86,14 +86,31 @@ impl ThreadHistoryBuffer {
         );
     }
 
+    fn record_steered_user_message(
+        &mut self,
+        thread_id: &str,
+        turn_id: &str,
+        item: &ThreadItemView,
+    ) {
+        if thread_id.is_empty() {
+            return;
+        }
+        let turns = self
+            .turns_by_thread
+            .entry(thread_id.to_string())
+            .or_default();
+        let turn = Self::find_or_create_turn_mut(turns, Some(turn_id));
+        turn.items.push(item.clone());
+    }
+
     fn upsert_item(turn: &mut ThreadTurn, item: &ThreadItemView) -> ThreadItemView {
         if item.kind == "user_message" {
             let synthetic_id = format!("user-{}", turn.id);
-            if let Some(existing) = turn
-                .items
-                .iter_mut()
-                .find(|i| i.id == item.id || i.id == synthetic_id)
-            {
+            if let Some(existing) = turn.items.iter_mut().find(|i| {
+                i.id == item.id
+                    || (i.id == synthetic_id && (i.text.is_none() || i.text == item.text))
+                    || (i.id.starts_with("steer-") && i.text == item.text)
+            }) {
                 if !item.id.is_empty() {
                     existing.id = item.id.clone();
                 }
@@ -224,6 +241,21 @@ fn is_thread_not_loaded_error(msg: &str) -> bool {
         || lower.contains("no rollout found")
 }
 
+fn is_no_active_turn_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("no active turn")
+        || lower.contains("turn not found")
+        || lower.contains("turn is not active")
+        || lower.contains("expected turn")
+        || lower.contains("expectedturnid")
+        || lower.contains("turn id mismatch")
+        || lower.contains("mismatched turn")
+        || lower.contains("different turn")
+        || lower.contains("not in progress")
+        || lower.contains("already completed")
+        || is_thread_not_loaded_error(&lower)
+}
+
 struct PendingApproval {
     rpc_id: Value,
     kind: ApprovalKind,
@@ -238,6 +270,7 @@ struct WorkstreamSession {
     pending_approvals: AsyncMutex<HashMap<String, PendingApproval>>,
     thread_agents: StdMutex<HashMap<String, String>>,
     loaded_threads: StdMutex<HashSet<String>>,
+    active_turns: StdMutex<HashMap<String, String>>,
     reader_task: AsyncMutex<Option<JoinHandle<()>>>,
 }
 
@@ -301,6 +334,24 @@ impl WorkstreamSession {
 
     fn is_thread_loaded(&self, thread_id: &str) -> bool {
         self.loaded_threads.lock().unwrap().contains(thread_id)
+    }
+
+    fn set_active_turn(&self, thread_id: &str, turn_id: &str) {
+        if thread_id.is_empty() || turn_id.is_empty() {
+            return;
+        }
+        self.active_turns
+            .lock()
+            .unwrap()
+            .insert(thread_id.to_string(), turn_id.to_string());
+    }
+
+    fn get_active_turn(&self, thread_id: &str) -> Option<String> {
+        self.active_turns.lock().unwrap().get(thread_id).cloned()
+    }
+
+    fn clear_active_turn(&self, thread_id: &str) {
+        self.active_turns.lock().unwrap().remove(thread_id);
     }
 }
 
@@ -431,6 +482,7 @@ impl ProcessCodexRuntime {
             pending_approvals: AsyncMutex::new(HashMap::new()),
             thread_agents: StdMutex::new(HashMap::new()),
             loaded_threads: StdMutex::new(HashSet::new()),
+            active_turns: StdMutex::new(HashMap::new()),
             reader_task: AsyncMutex::new(None),
         });
 
@@ -587,6 +639,18 @@ fn spawn_stdout_reader(
                         method_name,
                         &params,
                     ) {
+                        if let WorkstreamEvent::TurnStarted {
+                            thread_id: ref ev_tid,
+                            turn_id: ref ev_turn_id,
+                            ..
+                        } = parsed.event
+                        {
+                            session.set_active_turn(ev_tid, ev_turn_id);
+                        }
+                        if parsed.turn_completed || parsed.is_terminal_error {
+                            session.clear_active_turn(&parsed.thread_id);
+                        }
+
                         let turn_id = params.get("turnId").and_then(Value::as_str);
                         let persist_action = {
                             let mut histories = thread_histories.lock().unwrap();
@@ -922,10 +986,82 @@ impl CodexRuntime for ProcessCodexRuntime {
             })?
             .to_string();
 
+        session.set_active_turn(thread_id, &turn_id);
+
         self.thread_histories
             .lock()
             .unwrap()
             .record_user_prompt(thread_id, &turn_id, prompt);
+
+        Ok(turn_id)
+    }
+
+    async fn steer_turn(
+        &self,
+        workstream_id: &str,
+        agent_id: &str,
+        thread_id: &str,
+        prompt: &str,
+    ) -> Result<String, RuntimeError> {
+        let session = {
+            let sessions = self.sessions.lock().await;
+            sessions.get(workstream_id).cloned()
+        }
+        .ok_or(RuntimeError::NoActiveTurn)?;
+
+        let expected_turn_id = session
+            .get_active_turn(thread_id)
+            .ok_or(RuntimeError::NoActiveTurn)?;
+
+        let result = session
+            .send_request(|id| {
+                protocol::build_turn_steer_request(id, thread_id, &expected_turn_id, prompt)
+            })
+            .await
+            .map_err(|err| match err {
+                RuntimeError::ProtocolError(msg) if is_no_active_turn_error(&msg) => {
+                    session.clear_active_turn(thread_id);
+                    RuntimeError::NoActiveTurn
+                }
+                other => other,
+            })?;
+
+        let turn_id = result
+            .get("turnId")
+            .or_else(|| result.get("turn").and_then(|t| t.get("id")))
+            .and_then(Value::as_str)
+            .unwrap_or(&expected_turn_id)
+            .to_string();
+
+        let steer_item = ThreadItemView {
+            id: format!("steer-{}", shared::new_id()),
+            kind: "user_message".to_string(),
+            text: Some(prompt.to_string()),
+            command: None,
+            status: Some("completed".to_string()),
+            output: None,
+        };
+
+        self.thread_histories
+            .lock()
+            .unwrap()
+            .record_steered_user_message(thread_id, &turn_id, &steer_item);
+
+        {
+            let now = shared::now_utc();
+            let conn = self.db.lock().unwrap();
+            let _ = agents_repo::upsert_turn_item(&conn, &turn_id, agent_id, &steer_item, &now);
+        }
+
+        self.publish_event(
+            workstream_id,
+            WorkstreamEvent::ItemCompleted {
+                workstream_id: workstream_id.to_string(),
+                agent_id: agent_id.to_string(),
+                thread_id: thread_id.to_string(),
+                item: steer_item,
+            },
+        );
 
         Ok(turn_id)
     }
@@ -1206,5 +1342,15 @@ mod tests {
             "no rollout found for thread thr_1"
         ));
         assert!(!is_thread_not_loaded_error("permission denied"));
+    }
+
+    #[test]
+    fn detects_no_active_turn_errors() {
+        assert!(is_no_active_turn_error("no active turn for thread"));
+        assert!(is_no_active_turn_error("expectedTurnId mismatch"));
+        assert!(is_no_active_turn_error("turn is not active"));
+        assert!(is_no_active_turn_error("turn already completed"));
+        assert!(is_no_active_turn_error("thread not loaded"));
+        assert!(!is_no_active_turn_error("internal database error"));
     }
 }

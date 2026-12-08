@@ -1,15 +1,27 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { AlertCircle, MessageSquare, RefreshCw } from "lucide-react";
+import { AlertCircle, ArrowDown, MessageSquare, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import {
+  ActivityGroup,
+  groupTurnEntries,
+} from "@/features/thread/activity-group";
 import { ApprovalRequestCard } from "@/features/thread/approval-request-card";
 import { MessageContent } from "@/features/thread/message-content";
 import { PromptComposer } from "@/features/thread/prompt-composer";
-import { ToolItemCard } from "@/features/thread/tool-item-card";
 import { useWorkstreamThread } from "@/features/thread/use-workstream-thread";
 import { workstreamsQueryOptions } from "@/features/workstreams/api";
+
+const PIN_THRESHOLD_PX = 80;
+
+function isNearBottom(): boolean {
+  const doc = document.documentElement;
+  const distanceFromBottom =
+    doc.scrollHeight - window.scrollY - window.innerHeight;
+  return distanceFromBottom <= PIN_THRESHOLD_PX;
+}
 
 export const Route = createFileRoute("/workstreams/$workstreamId")({
   component: WorkstreamThreadPage,
@@ -31,13 +43,35 @@ function WorkstreamThreadPage() {
     threadError,
     refetchThread,
     isRunning,
+    isSubmitting,
     sendPrompt,
     sendError,
     clearSendError,
     decideApproval,
   } = useWorkstreamThread(workstreamId);
 
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const isPinnedRef = useRef(true);
+  const [isPinnedToBottom, setIsPinnedToBottom] = useState(true);
+
+  const updatePinnedState = useCallback(() => {
+    const pinned = isNearBottom();
+    isPinnedRef.current = pinned;
+    setIsPinnedToBottom((prev) => (prev === pinned ? prev : pinned));
+  }, []);
+
+  useEffect(() => {
+    isPinnedRef.current = true;
+    setIsPinnedToBottom(true);
+  }, [workstreamId]);
+
+  useEffect(() => {
+    window.addEventListener("scroll", updatePinnedState, { passive: true });
+    window.addEventListener("resize", updatePinnedState, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", updatePinnedState);
+      window.removeEventListener("resize", updatePinnedState);
+    };
+  }, [updatePinnedState]);
 
   const scrollSignature = turns
     .map((t) => {
@@ -51,8 +85,21 @@ function WorkstreamThreadPage() {
     .join("|");
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (!isPinnedRef.current) return;
+    window.scrollTo({
+      top: document.documentElement.scrollHeight,
+      behavior: "instant" as ScrollBehavior,
+    });
   }, [scrollSignature]);
+
+  const handleScrollToBottom = useCallback(() => {
+    isPinnedRef.current = true;
+    setIsPinnedToBottom(true);
+    window.scrollTo({
+      top: document.documentElement.scrollHeight,
+      behavior: "smooth",
+    });
+  }, []);
 
   const isInitialLoading = isLoadingAgents || isLoadingThread;
   const loadError = agentsError ?? threadError;
@@ -136,36 +183,43 @@ function WorkstreamThreadPage() {
           </div>
         ) : (
           <div className="flex flex-1 flex-col gap-6 pb-6">
-            {turns.map((turn) => (
-              <section
-                key={turn.id}
-                data-turn-id={turn.id}
-                className="flex flex-col gap-3"
-              >
-                {turn.entries.map((entry) => {
-                  if (entry.type === "approval") {
-                    return (
-                      <ApprovalRequestCard
-                        key={`approval-${entry.approval.requestId}`}
-                        approval={entry.approval}
-                        onDecide={decideApproval}
-                      />
-                    );
-                  }
+            {turns.map((turn) => {
+              const blocks = groupTurnEntries(turn.entries);
+              return (
+                <section
+                  key={turn.id}
+                  data-turn-id={turn.id}
+                  className="flex flex-col gap-3"
+                >
+                  {blocks.map((block) => {
+                    if (block.type === "approval") {
+                      return (
+                        <ApprovalRequestCard
+                          key={`approval-${block.approval.requestId}`}
+                          approval={block.approval}
+                          onDecide={decideApproval}
+                        />
+                      );
+                    }
 
-                  const { item } = entry;
+                    if (block.type === "activity") {
+                      return (
+                        <ActivityGroup key={block.key} items={block.items} />
+                      );
+                    }
 
-                  if (item.kind === "user_message") {
-                    return (
-                      <div key={item.id} className="flex justify-end">
-                        <div className="max-w-[85%] rounded-lg border border-border bg-muted/75 px-4 py-2.5 text-sm leading-relaxed text-foreground whitespace-pre-wrap break-words">
-                          {item.text ?? ""}
+                    const { item } = block;
+
+                    if (item.kind === "user_message") {
+                      return (
+                        <div key={item.id} className="flex justify-end">
+                          <div className="max-w-[85%] rounded-lg border border-border bg-muted/75 px-4 py-2.5 text-sm leading-relaxed text-foreground whitespace-pre-wrap break-words">
+                            {item.text ?? ""}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  }
+                      );
+                    }
 
-                  if (item.kind === "agent_message") {
                     const isStreaming =
                       turn.status === "running" &&
                       item.status !== "completed";
@@ -177,45 +231,58 @@ function WorkstreamThreadPage() {
                         />
                       </div>
                     );
-                  }
+                  })}
 
-                  return <ToolItemCard key={item.id} item={item} />;
-                })}
-
-                {turn.errorMessage && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2 rounded-md border border-[var(--status-crimson-border)] bg-[var(--status-crimson-bg)] px-3.5 py-2.5 text-xs text-[var(--status-crimson-fg)]"
-                  >
-                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                    <span className="whitespace-pre-wrap break-words">
-                      {turn.errorMessage}
-                    </span>
-                  </div>
-                )}
-              </section>
-            ))}
-            <div ref={bottomRef} />
+                  {turn.errorMessage && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-md border border-[var(--status-crimson-border)] bg-[var(--status-crimson-bg)] px-3.5 py-2.5 text-xs text-[var(--status-crimson-fg)]"
+                    >
+                      <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                      <span className="whitespace-pre-wrap break-words">
+                        {turn.errorMessage}
+                      </span>
+                    </div>
+                  )}
+                </section>
+              );
+            })}
           </div>
         )}
       </div>
 
-      <PromptComposer
-        disabled={!orchestrator || Boolean(loadError)}
-        isRunning={isRunning}
-        repoPath={workstream?.repo_path ?? null}
-        error={
-          sendError instanceof Error
-            ? sendError.message
-            : sendError
-              ? "Failed to send prompt."
-              : null
-        }
-        onClearError={clearSendError}
-        onSubmit={async (request) => {
-          await sendPrompt(request);
-        }}
-      />
+      <div className="sticky bottom-0 z-10">
+        {!isPinnedToBottom && turns.length > 0 && (
+          <div className="pointer-events-none absolute -top-12 inset-x-0 flex justify-center">
+            <button
+              type="button"
+              onClick={handleScrollToBottom}
+              aria-label="Scroll to latest"
+              className="pointer-events-auto inline-flex size-8 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-md transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+            >
+              <ArrowDown className="size-4" />
+            </button>
+          </div>
+        )}
+
+        <PromptComposer
+          disabled={!orchestrator || Boolean(loadError)}
+          isRunning={isRunning}
+          isSubmitting={isSubmitting}
+          repoPath={workstream?.repo_path ?? null}
+          error={
+            sendError instanceof Error
+              ? sendError.message
+              : sendError
+                ? "Failed to send prompt."
+                : null
+          }
+          onClearError={clearSendError}
+          onSubmit={async (request) => {
+            await sendPrompt(request);
+          }}
+        />
+      </div>
     </div>
   );
 }
