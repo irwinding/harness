@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { AlertCircle, FileText, Plus, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,6 @@ import {
   type TicketStatus,
   ticketsQueryOptions,
 } from "@/features/tickets/api";
-import { CreateTicketDialog } from "@/features/tickets/create-ticket-dialog";
 import {
   TICKET_STATUS_OPTIONS,
   TicketPriorityBadge,
@@ -35,9 +34,7 @@ const FILTER_PILLS: Array<{ value: FilterValue; label: string }> = [
 ];
 
 function TicketsListPage() {
-  const navigate = useNavigate();
   const [statusFilter, setStatusFilter] = useState<FilterValue>("all");
-  const [createOpen, setCreateOpen] = useState(false);
 
   const ticketsQuery = useQuery(
     ticketsQueryOptions(
@@ -63,9 +60,11 @@ function TicketsListPage() {
           </p>
         </div>
 
-        <Button size="sm" onClick={() => setCreateOpen(true)}>
-          <Plus className="size-4" />
-          New Ticket
+        <Button size="sm" asChild>
+          <Link to="/tickets/new">
+            <Plus className="size-4" />
+            New Ticket
+          </Link>
         </Button>
       </header>
 
@@ -149,9 +148,11 @@ function TicketsListPage() {
             </div>
           </CardHeader>
           <CardFooter className="border-t border-border pt-4">
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
-              <Plus className="size-4" />
-              New Ticket
+            <Button size="sm" asChild>
+              <Link to="/tickets/new">
+                <Plus className="size-4" />
+                New Ticket
+              </Link>
             </Button>
           </CardFooter>
         </Card>
@@ -184,17 +185,6 @@ function TicketsListPage() {
           </ul>
         </div>
       )}
-
-      <CreateTicketDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onCreated={(created) => {
-          void navigate({
-            to: "/tickets/$ticketId",
-            params: { ticketId: created.id },
-          });
-        }}
-      />
     </div>
   );
 }

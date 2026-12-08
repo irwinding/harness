@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as TicketsIndexRouteImport } from './routes/tickets/index'
 import { Route as TicketsTicketIdRouteImport } from './routes/tickets/$ticketId'
+import { Route as TicketsNewRouteImport } from './routes/tickets/new'
 import { Route as WorkstreamsIndexRouteImport } from './routes/workstreams/index'
 import { Route as WorkstreamsWorkstreamIdRouteImport } from './routes/workstreams/$workstreamId'
 
@@ -30,6 +31,11 @@ const TicketsTicketIdRoute = TicketsTicketIdRouteImport.update({
   path: '/tickets/$ticketId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TicketsNewRoute = TicketsNewRouteImport.update({
+  id: '/tickets/new',
+  path: '/tickets/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WorkstreamsIndexRoute = WorkstreamsIndexRouteImport.update({
   id: '/workstreams/',
   path: '/workstreams/',
@@ -44,6 +50,7 @@ const WorkstreamsWorkstreamIdRoute = WorkstreamsWorkstreamIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/tickets/$ticketId': typeof TicketsTicketIdRoute
+  '/tickets/new': typeof TicketsNewRoute
   '/workstreams/$workstreamId': typeof WorkstreamsWorkstreamIdRoute
   '/tickets/': typeof TicketsIndexRoute
   '/workstreams/': typeof WorkstreamsIndexRoute
@@ -51,6 +58,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/tickets/$ticketId': typeof TicketsTicketIdRoute
+  '/tickets/new': typeof TicketsNewRoute
   '/workstreams/$workstreamId': typeof WorkstreamsWorkstreamIdRoute
   '/tickets': typeof TicketsIndexRoute
   '/workstreams': typeof WorkstreamsIndexRoute
@@ -59,6 +67,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/tickets/$ticketId': typeof TicketsTicketIdRoute
+  '/tickets/new': typeof TicketsNewRoute
   '/workstreams/$workstreamId': typeof WorkstreamsWorkstreamIdRoute
   '/tickets/': typeof TicketsIndexRoute
   '/workstreams/': typeof WorkstreamsIndexRoute
@@ -68,6 +77,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/tickets/$ticketId'
+    | '/tickets/new'
     | '/workstreams/$workstreamId'
     | '/tickets/'
     | '/workstreams/'
@@ -75,6 +85,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/tickets/$ticketId'
+    | '/tickets/new'
     | '/workstreams/$workstreamId'
     | '/tickets'
     | '/workstreams'
@@ -82,6 +93,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/tickets/$ticketId'
+    | '/tickets/new'
     | '/workstreams/$workstreamId'
     | '/tickets/'
     | '/workstreams/'
@@ -90,6 +102,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   TicketsTicketIdRoute: typeof TicketsTicketIdRoute
+  TicketsNewRoute: typeof TicketsNewRoute
   WorkstreamsWorkstreamIdRoute: typeof WorkstreamsWorkstreamIdRoute
   TicketsIndexRoute: typeof TicketsIndexRoute
   WorkstreamsIndexRoute: typeof WorkstreamsIndexRoute
@@ -118,6 +131,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TicketsTicketIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/tickets/new': {
+      id: '/tickets/new'
+      path: '/tickets/new'
+      fullPath: '/tickets/new'
+      preLoaderRoute: typeof TicketsNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/workstreams/': {
       id: '/workstreams/'
       path: '/workstreams'
@@ -138,6 +158,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   TicketsTicketIdRoute: TicketsTicketIdRoute,
+  TicketsNewRoute: TicketsNewRoute,
   WorkstreamsWorkstreamIdRoute: WorkstreamsWorkstreamIdRoute,
   TicketsIndexRoute: TicketsIndexRoute,
   WorkstreamsIndexRoute: WorkstreamsIndexRoute,
