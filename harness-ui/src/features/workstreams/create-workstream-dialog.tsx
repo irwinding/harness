@@ -196,14 +196,6 @@ export function CreateWorkstreamDialog({
           </div>
 
           <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => handleOpenChange(false)}
-              disabled={isBusy}
-            >
-              Cancel
-            </Button>
             <Button type="submit" disabled={isBusy}>
               {mutation.isPending && (
                 <Loader2 className="size-4 animate-spin" />
