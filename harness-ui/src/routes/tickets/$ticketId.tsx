@@ -4,7 +4,6 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
   AlertCircle,
   ArrowLeft,
-  FileText,
   Loader2,
   Trash2,
 } from "lucide-react";
@@ -183,13 +182,6 @@ function TicketDetailPage() {
           <span className="text-muted-foreground/50">/</span>
           <span className="font-mono text-xs font-semibold text-foreground">
             {ticket.key}
-          </span>
-          <span
-            title="Local Markdown file path"
-            className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
-          >
-            <FileText className="size-3" />
-            {ticket.file_path}
           </span>
         </div>
 
