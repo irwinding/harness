@@ -2,7 +2,7 @@ import * as React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { AlertCircle, Check, Plus, RefreshCw, Settings } from "lucide-react";
+import { AlertCircle, Check, FileText, Plus, RefreshCw, Settings } from "lucide-react";
 
 import { SettingsDialog } from "@/components/settings-dialog";
 import { workstreamAgentsQueryOptions } from "@/features/agents/api";
@@ -142,9 +142,21 @@ export function AppShell({ children }: AppShellProps) {
 
         <nav
           className="flex flex-1 flex-col gap-1 overflow-y-auto p-3"
-          aria-label="Workstreams"
+          aria-label="Workspace navigation"
         >
-          <div className="flex items-center justify-between px-2.5 pb-1 pt-2">
+          <Link
+            to="/tickets"
+            className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-background/60 hover:text-sidebar-foreground"
+            activeProps={{
+              className:
+                "bg-card text-foreground shadow-xs ring-1 ring-border hover:bg-card hover:text-foreground",
+            }}
+          >
+            <FileText className="size-4 shrink-0" />
+            <span>Tickets</span>
+          </Link>
+
+          <div className="flex items-center justify-between px-2.5 pb-1 pt-3">
             <Link
               to="/workstreams"
               className="text-xs font-medium text-muted-foreground transition-colors hover:text-sidebar-foreground"

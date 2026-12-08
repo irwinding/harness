@@ -1,0 +1,174 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { AlertCircle, FileText, Plus, RefreshCw } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  type TicketStatus,
+  ticketsQueryOptions,
+} from "@/features/tickets/api";
+import {
+  TICKET_STATUS_OPTIONS,
+  TicketPriorityBadge,
+  TicketStatusBadge,
+} from "@/features/tickets/ticket-badges";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/tickets/")({
+  component: TicketsListPage,
+});
+
+type FilterValue = "all" | TicketStatus;
+
+const FILTER_PILLS: Array<{ value: FilterValue; label: string }> = [
+  { value: "all", label: "All" },
+  ...TICKET_STATUS_OPTIONS,
+];
+
+function TicketsListPage() {
+  const [statusFilter, setStatusFilter] = useState<FilterValue>("all");
+
+  const ticketsQuery = useQuery(
+    ticketsQueryOptions(
+      statusFilter === "all" ? undefined : { status: statusFilter }
+    )
+  );
+
+  const tickets = ticketsQuery.data ?? [];
+
+  return (
+    <div className="flex flex-col gap-6">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+          Tickets
+        </h1>
+
+        <Button size="sm" asChild>
+          <Link to="/tickets/new">
+            <Plus className="size-4" />
+            New Ticket
+          </Link>
+        </Button>
+      </header>
+
+      {/* Status filter pills */}
+      <div
+        role="tablist"
+        aria-label="Filter tickets by status"
+        className="flex flex-wrap items-center gap-1.5"
+      >
+        {FILTER_PILLS.map((pill) => {
+          const active = statusFilter === pill.value;
+          return (
+            <button
+              key={pill.value}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setStatusFilter(pill.value)}
+              className={cn(
+                "rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                active
+                  ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                  : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              )}
+            >
+              {pill.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Ticket list */}
+      {ticketsQuery.isPending ? (
+        <div className="flex flex-col gap-2" aria-busy="true">
+          {[0, 1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className="h-12 w-full animate-pulse rounded-lg border border-border bg-card/70"
+            />
+          ))}
+        </div>
+      ) : ticketsQuery.isError ? (
+        <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--status-crimson-border)] bg-[var(--status-crimson-bg)] p-4 text-sm text-[var(--status-crimson-fg)]">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>Failed to load tickets.</span>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void ticketsQuery.refetch()}
+            disabled={ticketsQuery.isFetching}
+          >
+            <RefreshCw
+              className={cn(
+                "size-3.5",
+                ticketsQuery.isFetching && "animate-spin"
+              )}
+            />
+            Retry
+          </Button>
+        </div>
+      ) : tickets.length === 0 ? (
+        <Card className="border-dashed bg-card">
+          <CardHeader>
+            <div className="flex items-center gap-3">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
+                <FileText className="size-5" />
+              </div>
+              <CardTitle>
+                {statusFilter === "all"
+                  ? "No tickets yet"
+                  : `No ${FILTER_PILLS.find((p) => p.value === statusFilter)?.label.toLowerCase()} tickets`}
+              </CardTitle>
+            </div>
+          </CardHeader>
+          <CardFooter className="border-t border-border pt-4">
+            <Button size="sm" asChild>
+              <Link to="/tickets/new">
+                <Plus className="size-4" />
+                New Ticket
+              </Link>
+            </Button>
+          </CardFooter>
+        </Card>
+      ) : (
+        <div className="overflow-hidden rounded-lg border border-border bg-card shadow-xs">
+          <ul className="divide-y divide-border">
+            {tickets.map((ticket) => (
+              <li key={ticket.id}>
+                <Link
+                  to="/tickets/$ticketId"
+                  params={{ ticketId: ticket.id }}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-accent/40 focus-visible:bg-accent/50 outline-none"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span className="shrink-0 font-mono text-xs font-medium text-muted-foreground">
+                      {ticket.key}
+                    </span>
+                    <span className="truncate text-sm font-medium text-foreground">
+                      {ticket.title}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <TicketPriorityBadge priority={ticket.priority} />
+                    <TicketStatusBadge status={ticket.status} />
+                  </div>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -3,6 +3,7 @@ harness-api/harness.db
 harness-api/harness.db-wal
 harness-api/harness.db-shm
 harness-api/workspaces/
+harness-api/tickets/
 
 harness-ui/node_modules/
 harness-ui/dist/
