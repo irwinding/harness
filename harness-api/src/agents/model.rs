@@ -1,4 +1,4 @@
-use crate::runtime::{ModelOption, TurnOptions};
+use crate::runtime::{ModelOption, ThreadTurn, TurnOptions};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug)]
@@ -211,6 +211,28 @@ pub struct AgentDetail {
     pub permissions: Vec<String>,
 }
 
+/// Merge persisted SQLite turns with live runtime turns.
+///
+/// Persisted turns establish the historical timeline across server restarts, while
+/// live turns overlay matching turn IDs (preserving in-flight streaming updates)
+/// and append any newer turns not yet written to SQLite.
+pub fn merge_thread_turns(
+    mut persisted: Vec<ThreadTurn>,
+    live: Vec<ThreadTurn>,
+) -> Vec<ThreadTurn> {
+    for live_turn in live {
+        if let Some(existing) = persisted.iter_mut().find(|t| t.id == live_turn.id) {
+            existing.status = live_turn.status;
+            if !live_turn.items.is_empty() {
+                existing.items = live_turn.items;
+            }
+        } else {
+            persisted.push(live_turn);
+        }
+    }
+    persisted
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,5 +352,88 @@ mod tests {
         // Empty model list safely resolves everything to None
         let empty = resolve_worker_turn_options(Some("gpt-6.2-sol"), Some("high"), &[]);
         assert_eq!(empty, TurnOptions::default());
+    }
+
+    #[test]
+    fn merges_persisted_and_live_thread_turns() {
+        use crate::runtime::ThreadItemView;
+
+        let persisted = vec![
+            ThreadTurn {
+                id: "turn_1".to_string(),
+                status: "completed".to_string(),
+                items: vec![ThreadItemView {
+                    id: "user-turn_1".to_string(),
+                    kind: "user_message".to_string(),
+                    text: Some("First question".to_string()),
+                    command: None,
+                    status: None,
+                    output: None,
+                }],
+            },
+            ThreadTurn {
+                id: "turn_2".to_string(),
+                status: "running".to_string(),
+                items: vec![ThreadItemView {
+                    id: "user-turn_2".to_string(),
+                    kind: "user_message".to_string(),
+                    text: Some("Second question".to_string()),
+                    command: None,
+                    status: None,
+                    output: None,
+                }],
+            },
+        ];
+
+        // Live runtime has an updated in-flight turn_2 and a brand-new turn_3
+        let live = vec![
+            ThreadTurn {
+                id: "turn_2".to_string(),
+                status: "inProgress".to_string(),
+                items: vec![
+                    ThreadItemView {
+                        id: "user-turn_2".to_string(),
+                        kind: "user_message".to_string(),
+                        text: Some("Second question".to_string()),
+                        command: None,
+                        status: None,
+                        output: None,
+                    },
+                    ThreadItemView {
+                        id: "msg_2".to_string(),
+                        kind: "agent_message".to_string(),
+                        text: Some("Streaming reply...".to_string()),
+                        command: None,
+                        status: None,
+                        output: None,
+                    },
+                ],
+            },
+            ThreadTurn {
+                id: "turn_3".to_string(),
+                status: "completed".to_string(),
+                items: vec![ThreadItemView {
+                    id: "user-turn_3".to_string(),
+                    kind: "user_message".to_string(),
+                    text: Some("Third question".to_string()),
+                    command: None,
+                    status: None,
+                    output: None,
+                }],
+            },
+        ];
+
+        let merged = merge_thread_turns(persisted, live);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0].id, "turn_1");
+        assert_eq!(merged[0].status, "completed");
+        assert_eq!(merged[1].id, "turn_2");
+        assert_eq!(merged[1].status, "inProgress");
+        assert_eq!(merged[1].items.len(), 2);
+        assert_eq!(
+            merged[1].items[1].text.as_deref(),
+            Some("Streaming reply...")
+        );
+        assert_eq!(merged[2].id, "turn_3");
     }
 }

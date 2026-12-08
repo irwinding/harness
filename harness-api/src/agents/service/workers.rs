@@ -5,7 +5,7 @@ use crate::agents::{
     },
     repo,
 };
-use crate::runtime::{CodexRuntime, ThreadStartConfig, WorkstreamEvent};
+use crate::runtime::{CodexRuntime, ThreadItemView, ThreadStartConfig, WorkstreamEvent};
 use crate::shared;
 use crate::workstreams::{repo as workstreams_repo, service as workstreams_service};
 use rusqlite::Connection;
@@ -126,6 +126,33 @@ pub async fn spawn_worker_with_runtime(
             .await
         {
             Ok(started_turn_id) => {
+                let now = shared::now_utc();
+                let user_item = ThreadItemView {
+                    id: format!("user-{started_turn_id}"),
+                    kind: "user_message".to_string(),
+                    text: Some(prompt_text.as_str().to_string()),
+                    command: None,
+                    status: None,
+                    output: None,
+                };
+                {
+                    let conn = db.lock().unwrap();
+                    let _ = repo::upsert_turn(
+                        &conn,
+                        &started_turn_id,
+                        &worker.id,
+                        &thread_id,
+                        "running",
+                        &now,
+                    );
+                    let _ = repo::upsert_turn_item(
+                        &conn,
+                        &started_turn_id,
+                        &worker.id,
+                        &user_item,
+                        &now,
+                    );
+                }
                 turn_id = Some(started_turn_id);
             }
             Err(err) => {

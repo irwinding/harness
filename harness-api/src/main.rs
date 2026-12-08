@@ -52,10 +52,12 @@ async fn main() {
         .merge(tickets::router())
         .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
+    let port = std::env::var("PORT").unwrap_or_else(|_| "3000".to_string());
+    let addr = format!("127.0.0.1:{port}");
+    let listener = tokio::net::TcpListener::bind(&addr)
         .await
-        .expect("Could not bind port 3000");
-    println!("Listening on http://127.0.0.1:3000 (DB schema v{version})");
+        .unwrap_or_else(|e| panic!("Could not bind {addr}: {e}"));
+    println!("Listening on http://{addr} (DB schema v{version})");
 
     // 2. Serving
     axum::serve(listener, app)
