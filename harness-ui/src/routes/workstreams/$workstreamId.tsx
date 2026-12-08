@@ -15,17 +15,8 @@ export const Route = createFileRoute("/workstreams/$workstreamId")({
   component: WorkstreamThreadPage,
 });
 
-function getAnchoredFolderName(
-  workspacePath: string,
-  workstreamId: string
-): string | null {
-  if (!workspacePath.startsWith("/")) {
-    return null;
-  }
-  if (workspacePath.endsWith(`/workspaces/${workstreamId}`)) {
-    return null;
-  }
-  const trimmed = workspacePath.replace(/\/+$/, "");
+function getFolderBasename(repoPath: string): string {
+  const trimmed = repoPath.replace(/\/+$/, "");
   if (!trimmed) {
     return "/";
   }
@@ -38,8 +29,8 @@ function WorkstreamThreadPage() {
 
   const workstreamsQuery = useQuery(workstreamsQueryOptions());
   const workstream = workstreamsQuery.data?.find((w) => w.id === workstreamId);
-  const anchoredFolderName = workstream
-    ? getAnchoredFolderName(workstream.workspace_path, workstream.id)
+  const anchoredFolderName = workstream?.repo_path
+    ? getFolderBasename(workstream.repo_path)
     : null;
 
   const {
@@ -94,10 +85,10 @@ function WorkstreamThreadPage() {
             </h1>
           )}
 
-          {anchoredFolderName && workstream && (
+          {anchoredFolderName && workstream?.repo_path && (
             <span
               data-slot="workspace-folder-badge"
-              title={workstream.workspace_path}
+              title={workstream.repo_path}
               className="inline-flex max-w-[14rem] shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-muted-foreground"
             >
               <Folder className="size-3 shrink-0" />

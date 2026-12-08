@@ -8,6 +8,7 @@ export interface Workstream {
   id: string;
   name: string;
   workspace_path: string;
+  repo_path: string | null;
   status: WorkstreamStatus;
   created_at: string;
   updated_at: string;
@@ -29,7 +30,7 @@ export interface Agent {
 
 export interface CreateWorkstreamRequest {
   name: string;
-  workspace_path?: string;
+  repo_path?: string;
 }
 
 export interface PickDirectoryResponse {

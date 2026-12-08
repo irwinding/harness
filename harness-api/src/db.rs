@@ -34,10 +34,7 @@ pub fn run_migrations_from(conn: &mut Connection, dir: &Path) -> usize {
         .map(|path| fs::read_to_string(path).expect("Could not read migration file"))
         .collect();
 
-    let steps: Vec<M<'_>> = sql_files
-        .iter()
-        .map(|sql| M::up(sql).foreign_key_check())
-        .collect();
+    let steps: Vec<M<'_>> = sql_files.iter().map(|sql| M::up(sql)).collect();
 
     Migrations::new(steps)
         .to_latest(conn)

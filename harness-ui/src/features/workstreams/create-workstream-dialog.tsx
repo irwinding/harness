@@ -34,7 +34,7 @@ export function CreateWorkstreamDialog({
 }: CreateWorkstreamDialogProps) {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
-  const [workspacePath, setWorkspacePath] = useState("");
+  const [repoPath, setRepoPath] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const mutation = useMutation({
@@ -42,7 +42,7 @@ export function CreateWorkstreamDialog({
     onSuccess: async (data) => {
       await queryClient.invalidateQueries({ queryKey: workstreamsQueryKey });
       setName("");
-      setWorkspacePath("");
+      setRepoPath("");
       setValidationError(null);
       mutation.reset();
       pickMutation.reset();
@@ -55,7 +55,7 @@ export function CreateWorkstreamDialog({
     mutationFn: pickDirectory,
     onSuccess: (data) => {
       if (data.path) {
-        setWorkspacePath(data.path);
+        setRepoPath(data.path);
         if (mutation.isError) {
           mutation.reset();
         }
@@ -71,7 +71,7 @@ export function CreateWorkstreamDialog({
     }
     if (!nextOpen) {
       setName("");
-      setWorkspacePath("");
+      setRepoPath("");
       setValidationError(null);
       mutation.reset();
       pickMutation.reset();
@@ -88,10 +88,10 @@ export function CreateWorkstreamDialog({
     }
     setValidationError(null);
     pickMutation.reset();
-    const trimmedPath = workspacePath.trim();
+    const trimmedPath = repoPath.trim();
     mutation.mutate(
       trimmedPath
-        ? { name: trimmedName, workspace_path: trimmedPath }
+        ? { name: trimmedName, repo_path: trimmedPath }
         : { name: trimmedName }
     );
   }
@@ -145,11 +145,11 @@ export function CreateWorkstreamDialog({
               <div className="flex items-center gap-2">
                 <Input
                   id="workstream-folder"
-                  name="workspace_path"
+                  name="repo_path"
                   placeholder="/path/to/repo (optional)"
-                  value={workspacePath}
+                  value={repoPath}
                   onChange={(event) => {
-                    setWorkspacePath(event.target.value);
+                    setRepoPath(event.target.value);
                     if (mutation.isError) {
                       mutation.reset();
                     }

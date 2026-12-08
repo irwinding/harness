@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug)]
 pub enum WorkstreamError {
     InvalidName,
-    InvalidWorkspacePath(String),
+    InvalidRepoPath(String),
     EmptyUpdate,
     InvalidApprovalDecision,
     NotFound,
@@ -54,9 +54,9 @@ impl WorkstreamName {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspacePath(String);
+pub struct RepoPath(String);
 
-impl WorkspacePath {
+impl RepoPath {
     pub fn parse_optional(raw: Option<String>) -> Result<Option<Self>, WorkstreamError> {
         let Some(raw) = raw else {
             return Ok(None);
@@ -67,14 +67,12 @@ impl WorkspacePath {
         }
 
         let canonical = std::fs::canonicalize(trimmed).map_err(|_| {
-            WorkstreamError::InvalidWorkspacePath(format!(
-                "workspace_path does not exist: {trimmed}"
-            ))
+            WorkstreamError::InvalidRepoPath(format!("repo_path does not exist: {trimmed}"))
         })?;
 
         if !canonical.is_dir() {
-            return Err(WorkstreamError::InvalidWorkspacePath(format!(
-                "workspace_path must be a directory: {trimmed}"
+            return Err(WorkstreamError::InvalidRepoPath(format!(
+                "repo_path must be a directory: {trimmed}"
             )));
         }
 
@@ -110,7 +108,7 @@ impl ApprovalDecision {
 #[derive(Deserialize)]
 pub struct CreateWorkstreamRequest {
     pub name: String,
-    pub workspace_path: Option<String>,
+    pub repo_path: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -164,6 +162,7 @@ pub struct Workstream {
     pub id: String,
     pub name: String,
     pub workspace_path: String,
+    pub repo_path: Option<String>,
     pub status: WorkstreamStatus,
     pub created_at: String,
     pub updated_at: String,
@@ -257,26 +256,28 @@ mod tests {
     }
 
     #[test]
-    fn workspace_path_accepts_none_and_blank_as_scratchpad() {
-        assert_eq!(WorkspacePath::parse_optional(None).unwrap(), None);
+    fn repo_path_accepts_none_and_blank() {
+        assert_eq!(RepoPath::parse_optional(None).unwrap(), None);
         assert_eq!(
-            WorkspacePath::parse_optional(Some("".to_string())).unwrap(),
+            RepoPath::parse_optional(Some("".to_string())).unwrap(),
             None
         );
         assert_eq!(
-            WorkspacePath::parse_optional(Some("   \t\n ".to_string())).unwrap(),
+            RepoPath::parse_optional(Some("   \t\n ".to_string())).unwrap(),
             None
         );
     }
 
     #[test]
-    fn workspace_path_canonicalizes_existing_directory() {
-        let temp_dir =
-            std::env::temp_dir().join(format!("harness-ws-path-test-{}", crate::shared::new_id()));
+    fn repo_path_canonicalizes_existing_directory() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "harness-repo-path-test-{}",
+            crate::shared::new_id()
+        ));
         std::fs::create_dir_all(&temp_dir).unwrap();
 
         let raw = format!("  {}  ", temp_dir.display());
-        let parsed = WorkspacePath::parse_optional(Some(raw)).unwrap().unwrap();
+        let parsed = RepoPath::parse_optional(Some(raw)).unwrap().unwrap();
         let expected = std::fs::canonicalize(&temp_dir)
             .unwrap()
             .to_string_lossy()
@@ -287,21 +288,21 @@ mod tests {
     }
 
     #[test]
-    fn workspace_path_rejects_missing_or_file_paths() {
+    fn repo_path_rejects_missing_or_file_paths() {
         let temp_dir =
-            std::env::temp_dir().join(format!("harness-ws-path-err-{}", crate::shared::new_id()));
+            std::env::temp_dir().join(format!("harness-repo-path-err-{}", crate::shared::new_id()));
         std::fs::create_dir_all(&temp_dir).unwrap();
         let file_path = temp_dir.join("notes.txt");
         std::fs::write(&file_path, "hello").unwrap();
         let missing_path = temp_dir.join("does-not-exist");
 
         assert!(matches!(
-            WorkspacePath::parse_optional(Some(missing_path.to_string_lossy().into_owned())),
-            Err(WorkstreamError::InvalidWorkspacePath(_))
+            RepoPath::parse_optional(Some(missing_path.to_string_lossy().into_owned())),
+            Err(WorkstreamError::InvalidRepoPath(_))
         ));
         assert!(matches!(
-            WorkspacePath::parse_optional(Some(file_path.to_string_lossy().into_owned())),
-            Err(WorkstreamError::InvalidWorkspacePath(_))
+            RepoPath::parse_optional(Some(file_path.to_string_lossy().into_owned())),
+            Err(WorkstreamError::InvalidRepoPath(_))
         ));
 
         let _ = std::fs::remove_dir_all(&temp_dir);

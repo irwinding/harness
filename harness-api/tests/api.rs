@@ -879,44 +879,99 @@ async fn create_workstreams_anchored_to_existing_directory_and_validate_paths() 
             "/workstreams",
             Some(json!({
                 "name": "Anchored 1",
-                "workspace_path": repo_dir.to_string_lossy()
+                "repo_path": repo_dir.to_string_lossy()
             })),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED);
     let created_1: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(created_1["workstream"]["workspace_path"], canonical_repo);
+    let ws1_id = created_1["workstream"]["id"].as_str().unwrap();
+    let ws1_space = app
+        .state
+        .workspaces_dir
+        .join(ws1_id)
+        .to_string_lossy()
+        .into_owned();
+    let ws1_canonical_space = std::fs::canonicalize(&ws1_space)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(created_1["workstream"]["workspace_path"], ws1_space);
+    assert_eq!(created_1["workstream"]["repo_path"], canonical_repo);
+    assert!(std::path::Path::new(&ws1_space).is_dir());
 
-    // 2. Create a second workstream anchored to the SAME directory (UNIQUE relaxed)
+    // 2. Create a second workstream anchored to the SAME repo_path (each gets its own Shared File Space)
     let (status, body) = app
         .request(
             "POST",
             "/workstreams",
             Some(json!({
                 "name": "Anchored 2",
-                "workspace_path": format!("  {}  ", repo_dir.display())
+                "repo_path": format!("  {}  ", repo_dir.display())
             })),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED);
     let created_2: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(created_2["workstream"]["workspace_path"], canonical_repo);
-    assert_ne!(created_1["workstream"]["id"], created_2["workstream"]["id"]);
+    let ws2_id = created_2["workstream"]["id"].as_str().unwrap();
+    let ws2_space = app
+        .state
+        .workspaces_dir
+        .join(ws2_id)
+        .to_string_lossy()
+        .into_owned();
+    let ws2_canonical_space = std::fs::canonicalize(&ws2_space)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(created_2["workstream"]["workspace_path"], ws2_space);
+    assert_eq!(created_2["workstream"]["repo_path"], canonical_repo);
+    assert_ne!(ws1_id, ws2_id);
+    assert_ne!(ws1_space, ws2_space);
 
-    // Verify Codex runtime received the canonical repo path as cwd for both
+    // Verify Codex runtime received canonical repo_path as cwd, Shared File Space as writable_root,
+    // and developerInstructions mentioning the Shared File Space
     let starts = app.mock_runtime.recorded_thread_starts();
     assert_eq!(starts.len(), 2);
     assert_eq!(starts[0].config.cwd, canonical_repo);
+    assert_eq!(
+        starts[0].config.writable_roots,
+        vec![ws1_canonical_space.clone()]
+    );
+    assert!(
+        starts[0]
+            .config
+            .developer_instructions
+            .as_deref()
+            .unwrap()
+            .contains(&ws1_canonical_space)
+    );
     assert_eq!(starts[1].config.cwd, canonical_repo);
+    assert_eq!(starts[1].config.writable_roots, vec![ws2_canonical_space]);
 
-    // 3. Whitespace-only workspace_path falls back to a scratchpad directory
+    // 3. Spawning a read-only worker on an anchored workstream uses repo_path as cwd with no writable_roots
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/workstreams/{ws1_id}/workers"),
+            Some(json!({ "name": "Inspector" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let starts = app.mock_runtime.recorded_thread_starts();
+    assert_eq!(starts.len(), 3);
+    assert_eq!(starts[2].config.cwd, canonical_repo);
+    assert_eq!(starts[2].config.sandbox, SandboxMode::ReadOnly);
+    assert!(starts[2].config.writable_roots.is_empty());
+
+    // 4. Whitespace-only repo_path leaves repo_path as null and uses Shared File Space as cwd
     let (status, body) = app
         .request(
             "POST",
             "/workstreams",
             Some(json!({
-                "name": "Scratchpad fallback",
-                "workspace_path": "   "
+                "name": "Scratchpad only",
+                "repo_path": "   "
             })),
         )
         .await;
@@ -933,9 +988,10 @@ async fn create_workstreams_anchored_to_existing_directory_and_validate_paths() 
         created_3["workstream"]["workspace_path"],
         expected_scratchpad
     );
+    assert!(created_3["workstream"]["repo_path"].is_null());
     assert!(std::path::Path::new(&expected_scratchpad).is_dir());
 
-    // 4. Reject non-existent path with 400 Bad Request
+    // 5. Reject non-existent path with 400 Bad Request
     let missing_path = app.temp_dir.join("does-not-exist");
     let (status, _) = app
         .request(
@@ -943,13 +999,13 @@ async fn create_workstreams_anchored_to_existing_directory_and_validate_paths() 
             "/workstreams",
             Some(json!({
                 "name": "Missing dir",
-                "workspace_path": missing_path.to_string_lossy()
+                "repo_path": missing_path.to_string_lossy()
             })),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // 5. Reject regular file path with 400 Bad Request
+    // 6. Reject regular file path with 400 Bad Request
     let file_path = app.temp_dir.join("not-a-dir.txt");
     std::fs::write(&file_path, "hello").expect("write temp file");
     let (status, _) = app
@@ -958,7 +1014,7 @@ async fn create_workstreams_anchored_to_existing_directory_and_validate_paths() 
             "/workstreams",
             Some(json!({
                 "name": "File path",
-                "workspace_path": file_path.to_string_lossy()
+                "repo_path": file_path.to_string_lossy()
             })),
         )
         .await;

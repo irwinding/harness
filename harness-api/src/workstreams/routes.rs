@@ -1,8 +1,7 @@
 use super::model::{
     ApprovalDecision, CreateWorkstreamRequest, CreateWorkstreamResponse, ListWorkstreamsQuery,
-    PickDirectoryResponse, ResolveApprovalRequest, ResolveApprovalResponse,
-    UpdateWorkstreamRequest, WorkspacePath, Workstream, WorkstreamError, WorkstreamName,
-    WorkstreamUpdate,
+    PickDirectoryResponse, RepoPath, ResolveApprovalRequest, ResolveApprovalResponse,
+    UpdateWorkstreamRequest, Workstream, WorkstreamError, WorkstreamName, WorkstreamUpdate,
 };
 use super::service;
 use crate::state::AppState;
@@ -22,7 +21,7 @@ fn map_err(err: WorkstreamError) -> (StatusCode, String) {
             StatusCode::BAD_REQUEST,
             "workstream name cannot be empty".to_string(),
         ),
-        WorkstreamError::InvalidWorkspacePath(msg) => (StatusCode::BAD_REQUEST, msg),
+        WorkstreamError::InvalidRepoPath(msg) => (StatusCode::BAD_REQUEST, msg),
         WorkstreamError::EmptyUpdate => (
             StatusCode::BAD_REQUEST,
             "at least one of 'name' or 'status' must be provided".to_string(),
@@ -45,13 +44,13 @@ pub async fn create(
     Json(body): Json<CreateWorkstreamRequest>,
 ) -> Result<(StatusCode, Json<CreateWorkstreamResponse>), (StatusCode, String)> {
     let name = WorkstreamName::parse(body.name).map_err(map_err)?;
-    let workspace_path = WorkspacePath::parse_optional(body.workspace_path).map_err(map_err)?;
+    let repo_path = RepoPath::parse_optional(body.repo_path).map_err(map_err)?;
     let created = service::create_workstream_with_runtime(
         &state.db,
         state.runtime.as_ref(),
         &state.workspaces_dir,
         name,
-        workspace_path,
+        repo_path,
     )
     .await
     .map_err(map_err)?;
