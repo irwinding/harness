@@ -1,8 +1,8 @@
 use super::CodexRuntime;
 use super::protocol;
 use super::types::{
-    ApprovalDecisionKind, ApprovalKind, RuntimeError, ThreadHistory, ThreadItemView,
-    ThreadStartConfig, ThreadTurn, WorkstreamEvent,
+    ApprovalDecisionKind, ApprovalKind, ModelOption, RuntimeError, ThreadHistory, ThreadItemView,
+    ThreadStartConfig, ThreadTurn, TurnOptions, WorkstreamEvent,
 };
 use crate::agents::{model::AgentStatus, repo as agents_repo};
 use crate::shared;
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{Mutex as AsyncMutex, broadcast, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, OnceCell, broadcast, oneshot};
 use tokio::task::JoinHandle;
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -278,6 +278,7 @@ pub struct ProcessCodexRuntime {
     sessions: Arc<AsyncMutex<HashMap<String, Arc<WorkstreamSession>>>>,
     channels: Arc<StdMutex<HashMap<String, broadcast::Sender<WorkstreamEvent>>>>,
     thread_histories: Arc<StdMutex<ThreadHistoryBuffer>>,
+    models_cache: OnceCell<Vec<ModelOption>>,
 }
 
 impl ProcessCodexRuntime {
@@ -294,7 +295,60 @@ impl ProcessCodexRuntime {
             sessions: Arc::new(AsyncMutex::new(HashMap::new())),
             channels: Arc::new(StdMutex::new(HashMap::new())),
             thread_histories: Arc::new(StdMutex::new(ThreadHistoryBuffer::default())),
+            models_cache: OnceCell::new(),
         }
+    }
+
+    async fn fetch_models(&self) -> Result<Vec<ModelOption>, RuntimeError> {
+        let existing_session = {
+            let sessions = self.sessions.lock().await;
+            sessions.values().next().cloned()
+        };
+
+        if let Some(session) = existing_session {
+            let result = session
+                .send_request(protocol::build_model_list_request)
+                .await?;
+            return Ok(protocol::parse_model_list_response(&result));
+        }
+
+        let mut cmd = Command::new("codex");
+        cmd.arg("app-server")
+            .arg("--listen")
+            .arg("stdio://")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true);
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| RuntimeError::ProcessFailed(format!("failed to spawn codex: {e}")))?;
+
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| RuntimeError::ProcessFailed("missing child stdin".to_string()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| RuntimeError::ProcessFailed("missing child stdout".to_string()))?;
+        let mut lines = BufReader::new(stdout).lines();
+
+        let query_result: Result<Vec<ModelOption>, RuntimeError> = async {
+            write_json_line(&mut stdin, &protocol::build_initialize_request(1)).await?;
+            read_rpc_response(&mut lines, 1).await?;
+
+            write_json_line(&mut stdin, &protocol::build_initialized_notification()).await?;
+            write_json_line(&mut stdin, &protocol::build_model_list_request(2)).await?;
+            let result = read_rpc_response(&mut lines, 2).await?;
+            Ok(protocol::parse_model_list_response(&result))
+        }
+        .await;
+
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        query_result
     }
 
     fn channel_for(&self, workstream_id: &str) -> broadcast::Sender<WorkstreamEvent> {
@@ -585,8 +639,68 @@ fn resolve_agent_id(
     String::new()
 }
 
+async fn write_json_line(stdin: &mut ChildStdin, payload: &Value) -> Result<(), RuntimeError> {
+    let mut line =
+        serde_json::to_string(payload).map_err(|e| RuntimeError::ProtocolError(e.to_string()))?;
+    line.push('\n');
+    stdin
+        .write_all(line.as_bytes())
+        .await
+        .map_err(|e| RuntimeError::ProcessFailed(format!("stdin write failed: {e}")))?;
+    stdin
+        .flush()
+        .await
+        .map_err(|e| RuntimeError::ProcessFailed(format!("stdin flush failed: {e}")))?;
+    Ok(())
+}
+
+async fn read_rpc_response(
+    lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    expected_id: u64,
+) -> Result<Value, RuntimeError> {
+    while let Some(line) = lines
+        .next_line()
+        .await
+        .map_err(|e| RuntimeError::ProcessFailed(format!("stdout read failed: {e}")))?
+    {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if msg.get("id").and_then(Value::as_u64) != Some(expected_id) {
+            continue;
+        }
+        if let Some(err) = msg.get("error") {
+            let err_msg = err
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("json-rpc error");
+            let formatted = match err.get("code").and_then(Value::as_i64) {
+                Some(code) => format!("{code}: {err_msg}"),
+                None => err_msg.to_string(),
+            };
+            return Err(RuntimeError::ProtocolError(formatted));
+        }
+        return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
+    }
+
+    Err(RuntimeError::ProcessFailed(
+        "codex app-server closed before responding".to_string(),
+    ))
+}
+
 #[async_trait]
 impl CodexRuntime for ProcessCodexRuntime {
+    async fn list_models(&self) -> Result<Vec<ModelOption>, RuntimeError> {
+        let models = self
+            .models_cache
+            .get_or_try_init(|| self.fetch_models())
+            .await?;
+        Ok(models.clone())
+    }
+
     async fn start_thread(
         &self,
         workstream_id: &str,
@@ -673,6 +787,7 @@ impl CodexRuntime for ProcessCodexRuntime {
         agent_id: &str,
         thread_id: &str,
         prompt: &str,
+        options: TurnOptions,
     ) -> Result<String, RuntimeError> {
         let session = self.get_or_spawn_session(workstream_id).await?;
         if !session.is_thread_loaded(thread_id) {
@@ -681,7 +796,15 @@ impl CodexRuntime for ProcessCodexRuntime {
         session.register_thread(thread_id, agent_id);
 
         let result = session
-            .send_request(|id| protocol::build_turn_start_request(id, thread_id, prompt))
+            .send_request(|id| {
+                protocol::build_turn_start_request(
+                    id,
+                    thread_id,
+                    prompt,
+                    options.model.as_deref(),
+                    options.effort.as_deref(),
+                )
+            })
             .await?;
 
         let turn_id = result
@@ -745,6 +868,22 @@ impl CodexRuntime for ProcessCodexRuntime {
 
     fn publish_event(&self, workstream_id: &str, event: WorkstreamEvent) {
         let _ = self.channel_for(workstream_id).send(event);
+    }
+
+    async fn shutdown_workstream(&self, workstream_id: &str) {
+        let session = {
+            let mut sessions = self.sessions.lock().await;
+            sessions.remove(workstream_id)
+        };
+
+        if let Some(session) = session {
+            if let Some(handle) = session.reader_task.lock().await.take() {
+                handle.abort();
+            }
+            let mut child = session.child.lock().await;
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+        }
     }
 
     async fn shutdown_all(&self) {

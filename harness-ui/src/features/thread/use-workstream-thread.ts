@@ -7,6 +7,7 @@ import {
   startAgentTurn,
   workstreamAgentsQueryKey,
   workstreamAgentsQueryOptions,
+  type StartAgentTurnRequest,
   type ThreadTurn,
 } from "@/features/agents/api";
 import type { Agent, AgentStatus } from "@/features/workstreams/api";
@@ -601,15 +602,19 @@ export function useWorkstreamThread(workstreamId: string) {
   }, [workstreamId, queryClient, updateCachedAgentStatus]);
 
   const sendTurnMutation = useMutation({
-    mutationFn: async (prompt: string) => {
+    mutationFn: async (request: StartAgentTurnRequest) => {
       if (!orchestratorId) {
         throw new Error("No orchestrator agent is available for this workstream.");
       }
-      return startAgentTurn(orchestratorId, prompt);
+      return startAgentTurn(orchestratorId, request);
     },
-    onMutate: (prompt) => {
+    onMutate: (request) => {
       const tempTurnId = `optimistic-turn-${Date.now()}`;
-      dispatch({ type: "OPTIMISTIC_USER_TURN", tempTurnId, prompt });
+      dispatch({
+        type: "OPTIMISTIC_USER_TURN",
+        tempTurnId,
+        prompt: request.prompt,
+      });
       if (orchestratorId) {
         updateCachedAgentStatus(orchestratorId, "running");
       }

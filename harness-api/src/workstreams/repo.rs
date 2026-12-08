@@ -47,15 +47,45 @@ pub fn insert_with_orchestrator(
     tx.commit()
 }
 
-pub fn list_all(conn: &Connection) -> rusqlite::Result<Vec<Workstream>> {
-    let mut stmt = conn.prepare(
+pub fn list_all(conn: &Connection, include_archived: bool) -> rusqlite::Result<Vec<Workstream>> {
+    let sql = if include_archived {
         "SELECT id, name, workspace_path, status, created_at, updated_at
          FROM workstreams
-         ORDER BY created_at DESC",
-    )?;
+         ORDER BY created_at DESC"
+    } else {
+        "SELECT id, name, workspace_path, status, created_at, updated_at
+         FROM workstreams
+         WHERE status = 'active'
+         ORDER BY created_at DESC"
+    };
 
+    let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([], row_to_workstream)?;
     rows.collect()
+}
+
+pub fn update(
+    conn: &Connection,
+    id: &str,
+    name: Option<&str>,
+    status: Option<WorkstreamStatus>,
+    updated_at: &str,
+) -> rusqlite::Result<Option<Workstream>> {
+    let status_str = status.map(|s| s.as_str());
+    let affected = conn.execute(
+        "UPDATE workstreams
+         SET name = COALESCE(?1, name),
+             status = COALESCE(?2, status),
+             updated_at = ?3
+         WHERE id = ?4",
+        params![name, status_str, updated_at, id],
+    )?;
+
+    if affected == 0 {
+        return Ok(None);
+    }
+
+    find_by_id(conn, id)
 }
 
 pub fn find_by_id(conn: &Connection, id: &str) -> rusqlite::Result<Option<Workstream>> {

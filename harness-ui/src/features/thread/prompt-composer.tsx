@@ -1,15 +1,48 @@
 import * as React from "react";
-import { AlertCircle, ArrowUp, Loader2 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { AlertCircle, ArrowUp, ChevronDown, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import {
+  modelsQueryOptions,
+  type StartAgentTurnRequest,
+} from "@/features/agents/api";
 import { cn } from "@/lib/utils";
+
+const MODEL_STORAGE_KEY = "harness.selectedModel";
+const EFFORT_STORAGE_KEY = "harness.selectedEffort";
+
+function readStoredValue(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredValue(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+}
+
+function formatEffortLabel(effort: string): string {
+  switch (effort.toLowerCase()) {
+    case "xhigh":
+      return "Extra High";
+    default:
+      return effort.charAt(0).toUpperCase() + effort.slice(1);
+  }
+}
 
 export interface PromptComposerProps {
   disabled?: boolean;
   isRunning?: boolean;
   error?: string | null;
   onClearError?: () => void;
-  onSubmit: (prompt: string) => Promise<void>;
+  onSubmit: (request: StartAgentTurnRequest) => Promise<void>;
 }
 
 export function PromptComposer({
@@ -20,7 +53,50 @@ export function PromptComposer({
   onSubmit,
 }: PromptComposerProps) {
   const [value, setValue] = React.useState("");
+  const [selectedModel, setSelectedModel] = React.useState<string>(() => {
+    return readStoredValue(MODEL_STORAGE_KEY) ?? "";
+  });
+  const [selectedEffort, setSelectedEffort] = React.useState<string>(() => {
+    return readStoredValue(EFFORT_STORAGE_KEY) ?? "";
+  });
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+  const modelsQuery = useQuery(modelsQueryOptions());
+  const models = modelsQuery.data ?? [];
+
+  const activeModel = React.useMemo(() => {
+    if (models.length === 0) return null;
+    const match = models.find((m) => m.id === selectedModel);
+    if (match) return match;
+    return models.find((m) => m.is_default) ?? models[0];
+  }, [models, selectedModel]);
+
+  const supportedEfforts = activeModel?.supported_reasoning_efforts ?? [];
+
+  const activeEffort = React.useMemo(() => {
+    if (supportedEfforts.length === 0) return "";
+    if (selectedEffort && supportedEfforts.includes(selectedEffort)) {
+      return selectedEffort;
+    }
+    if (supportedEfforts.includes("high")) {
+      return "high";
+    }
+    return supportedEfforts[0];
+  }, [supportedEfforts, selectedEffort]);
+
+  React.useEffect(() => {
+    if (activeModel && activeModel.id !== selectedModel) {
+      setSelectedModel(activeModel.id);
+      writeStoredValue(MODEL_STORAGE_KEY, activeModel.id);
+    }
+  }, [activeModel, selectedModel]);
+
+  React.useEffect(() => {
+    if (activeEffort && activeEffort !== selectedEffort) {
+      setSelectedEffort(activeEffort);
+      writeStoredValue(EFFORT_STORAGE_KEY, activeEffort);
+    }
+  }, [activeEffort, selectedEffort]);
 
   const isDisabled = disabled || isRunning;
   const canSubmit = !isDisabled && value.trim().length > 0;
@@ -32,6 +108,16 @@ export function PromptComposer({
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [value]);
 
+  function handleModelChange(nextModelId: string) {
+    setSelectedModel(nextModelId);
+    writeStoredValue(MODEL_STORAGE_KEY, nextModelId);
+  }
+
+  function handleEffortChange(nextEffort: string) {
+    setSelectedEffort(nextEffort);
+    writeStoredValue(EFFORT_STORAGE_KEY, nextEffort);
+  }
+
   async function submitPrompt() {
     const trimmed = value.trim();
     if (!trimmed || isDisabled) return;
@@ -39,7 +125,11 @@ export function PromptComposer({
     const previous = value;
     setValue("");
     try {
-      await onSubmit(trimmed);
+      await onSubmit({
+        prompt: trimmed,
+        ...(activeModel ? { model: activeModel.id } : {}),
+        ...(activeEffort ? { effort: activeEffort } : {}),
+      });
     } catch {
       // Restore draft if submission fails so the user doesn't lose their prompt.
       setValue(previous);
@@ -100,12 +190,67 @@ export function PromptComposer({
           aria-label="Prompt"
           className="min-h-[44px] max-h-[180px] w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed"
         />
-        <div className="flex items-center justify-between gap-2 px-3 pb-2.5">
-          <span className="text-[11px] text-muted-foreground">
-            {isRunning
-              ? "Waiting for current turn to finish"
-              : "Enter to send · Shift+Enter for newline"}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {models.length > 0 && activeModel && (
+              <div className="relative inline-flex items-center">
+                <select
+                  aria-label="Model"
+                  value={activeModel.id}
+                  disabled={isDisabled}
+                  onChange={(e) => handleModelChange(e.target.value)}
+                  className="h-6 appearance-none rounded-md bg-transparent pl-2 pr-6 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+                >
+                  {models.map((model) => (
+                    <option
+                      key={model.id}
+                      value={model.id}
+                      className="bg-popover text-popover-foreground"
+                    >
+                      {model.display_name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-1.5 size-3 text-muted-foreground"
+                />
+              </div>
+            )}
+
+            {supportedEfforts.length > 0 && activeEffort && (
+              <div className="relative inline-flex items-center">
+                <select
+                  aria-label="Reasoning effort"
+                  value={activeEffort}
+                  disabled={isDisabled}
+                  onChange={(e) => handleEffortChange(e.target.value)}
+                  className="h-6 appearance-none rounded-md bg-transparent pl-2 pr-6 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+                >
+                  {supportedEfforts.map((effort) => (
+                    <option
+                      key={effort}
+                      value={effort}
+                      className="bg-popover text-popover-foreground"
+                    >
+                      {formatEffortLabel(effort)}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-1.5 size-3 text-muted-foreground"
+                />
+              </div>
+            )}
+
+            <span className="text-[11px] text-muted-foreground/80 pl-1">
+              {isRunning
+                ? "Waiting for current turn to finish"
+                : "Enter to send · Shift+Enter for newline"}
+            </span>
+          </div>
+
           <Button
             type="button"
             size="sm"

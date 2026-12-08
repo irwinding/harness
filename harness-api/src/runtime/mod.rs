@@ -9,12 +9,15 @@ use tokio::sync::broadcast;
 pub use mock::{MockApprovalRequest, MockCodexRuntime};
 pub use process::ProcessCodexRuntime;
 pub use types::{
-    ApprovalDecisionKind, ApprovalKind, RuntimeError, SandboxMode, ThreadHistory, ThreadItemView,
-    ThreadStartConfig, ThreadTurn, WorkstreamEvent, sandbox_from_permissions,
+    ApprovalDecisionKind, ApprovalKind, ModelOption, RuntimeError, SandboxMode, ThreadHistory,
+    ThreadItemView, ThreadStartConfig, ThreadTurn, TurnOptions, WorkstreamEvent,
+    sandbox_from_permissions,
 };
 
 #[async_trait]
 pub trait CodexRuntime: Send + Sync {
+    async fn list_models(&self) -> Result<Vec<ModelOption>, RuntimeError>;
+
     async fn start_thread(
         &self,
         workstream_id: &str,
@@ -43,6 +46,7 @@ pub trait CodexRuntime: Send + Sync {
         agent_id: &str,
         thread_id: &str,
         prompt: &str,
+        options: TurnOptions,
     ) -> Result<String, RuntimeError>;
 
     async fn resolve_approval(
@@ -55,6 +59,8 @@ pub trait CodexRuntime: Send + Sync {
     fn subscribe(&self, workstream_id: &str) -> broadcast::Receiver<WorkstreamEvent>;
 
     fn publish_event(&self, workstream_id: &str, event: WorkstreamEvent);
+
+    async fn shutdown_workstream(&self, workstream_id: &str);
 
     async fn shutdown_all(&self);
 }

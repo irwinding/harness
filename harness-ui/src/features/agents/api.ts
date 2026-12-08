@@ -16,8 +16,17 @@ export interface AgentThreadResponse {
   turns: ThreadTurn[];
 }
 
+export interface ModelOption {
+  id: string;
+  display_name: string;
+  is_default: boolean;
+  supported_reasoning_efforts: string[];
+}
+
 export interface StartAgentTurnRequest {
   prompt: string;
+  model?: string;
+  effort?: string;
 }
 
 export interface StartAgentTurnResponse {
@@ -36,12 +45,20 @@ export interface ResolveApprovalResponse {
   decision: ApprovalDecision;
 }
 
+export function modelsQueryKey() {
+  return ["models"] as const;
+}
+
 export function workstreamAgentsQueryKey(workstreamId: string) {
   return ["workstreams", workstreamId, "agents"] as const;
 }
 
 export function agentThreadQueryKey(agentId: string) {
   return ["agents", agentId, "thread"] as const;
+}
+
+export function listModels(): Promise<ModelOption[]> {
+  return apiFetch<ModelOption[]>("/models");
 }
 
 export function listWorkstreamAgents(workstreamId: string): Promise<Agent[]> {
@@ -58,9 +75,13 @@ export function getAgentThread(agentId: string): Promise<AgentThreadResponse> {
 
 export function startAgentTurn(
   agentId: string,
-  prompt: string
+  request: StartAgentTurnRequest
 ): Promise<StartAgentTurnResponse> {
-  const payload: StartAgentTurnRequest = { prompt };
+  const payload: StartAgentTurnRequest = {
+    prompt: request.prompt,
+    ...(request.model ? { model: request.model } : {}),
+    ...(request.effort ? { effort: request.effort } : {}),
+  };
   return apiFetch<StartAgentTurnResponse>(
     `/agents/${encodeURIComponent(agentId)}/turns`,
     {
@@ -89,6 +110,14 @@ export function workstreamAgentsQueryOptions(workstreamId: string) {
   return queryOptions({
     queryKey: workstreamAgentsQueryKey(workstreamId),
     queryFn: () => listWorkstreamAgents(workstreamId),
+  });
+}
+
+export function modelsQueryOptions() {
+  return queryOptions({
+    queryKey: modelsQueryKey(),
+    queryFn: listModels,
+    staleTime: 5 * 60_000,
   });
 }
 

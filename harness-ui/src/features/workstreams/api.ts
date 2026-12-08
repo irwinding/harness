@@ -36,6 +36,11 @@ export interface CreateWorkstreamResponse {
   orchestrator: Agent;
 }
 
+export interface UpdateWorkstreamRequest {
+  name?: string;
+  status?: WorkstreamStatus;
+}
+
 export const workstreamsQueryKey = ["workstreams"] as const;
 
 export function listWorkstreams(): Promise<Workstream[]> {
@@ -47,6 +52,16 @@ export function createWorkstream(
 ): Promise<CreateWorkstreamResponse> {
   return apiFetch<CreateWorkstreamResponse>("/workstreams", {
     method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateWorkstream(
+  id: string,
+  input: UpdateWorkstreamRequest
+): Promise<Workstream> {
+  return apiFetch<Workstream>(`/workstreams/${encodeURIComponent(id)}`, {
+    method: "PATCH",
     body: JSON.stringify(input),
   });
 }
