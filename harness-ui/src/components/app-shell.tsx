@@ -2,7 +2,7 @@ import * as React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { AlertCircle, Check, FileText, Plus, RefreshCw, Settings } from "lucide-react";
+import { AlertCircle, Check, FileText, PanelLeft, Plus, RefreshCw, Settings } from "lucide-react";
 
 import { SettingsDialog } from "@/components/settings-dialog";
 import { workstreamAgentsQueryOptions } from "@/features/agents/api";
@@ -33,11 +33,41 @@ interface FeedbackToast {
   message: string;
 }
 
+const LEFT_SIDEBAR_STORAGE_KEY = "harness.leftSidebarOpen";
+
+interface LeftSidebarContextValue {
+  open: boolean;
+  toggle: () => void;
+}
+
+const LeftSidebarContext = React.createContext<LeftSidebarContextValue>({
+  open: true,
+  toggle: () => {},
+});
+
+export function useLeftSidebar(): LeftSidebarContextValue {
+  return React.useContext(LeftSidebarContext);
+}
+
+function readInitialLeftSidebarOpen(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    const raw = window.localStorage.getItem(LEFT_SIDEBAR_STORAGE_KEY);
+    if (raw === null) return true;
+    return raw === "true";
+  } catch {
+    return true;
+  }
+}
+
 export function AppShell({ children }: AppShellProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
+  const [leftSidebarOpen, setLeftSidebarOpen] = useState<boolean>(
+    readInitialLeftSidebarOpen
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -45,6 +75,23 @@ export function AppShell({ children }: AppShellProps) {
   const [feedback, setFeedback] = useState<FeedbackToast | null>(null);
 
   const query = useQuery(workstreamsQueryOptions());
+
+  const toggleLeftSidebar = useCallback(() => {
+    setLeftSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(LEFT_SIDEBAR_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage write errors.
+      }
+      return next;
+    });
+  }, []);
+
+  const leftSidebarContextValue = useMemo(
+    () => ({ open: leftSidebarOpen, toggle: toggleLeftSidebar }),
+    [leftSidebarOpen, toggleLeftSidebar]
+  );
 
   const showFeedback = useCallback(
     (kind: FeedbackToast["kind"], message: string) => {
@@ -121,24 +168,37 @@ export function AppShell({ children }: AppShellProps) {
   }, [query.data]);
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
-        <Link
-          to="/workstreams"
-          className="flex items-center gap-2.5 px-5 py-4 outline-none transition-colors hover:bg-background/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
-        >
-          <div className="flex size-7 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground shadow-xs">
-            <span className="font-mono text-xs font-semibold">H</span>
-          </div>
-          <div className="flex flex-col">
-            <span className="text-sm font-semibold leading-none tracking-tight text-sidebar-foreground">
-              Harness
-            </span>
-            <span className="mt-1 text-[11px] leading-none text-muted-foreground">
-              Agent Workspace
-            </span>
-          </div>
-        </Link>
+    <LeftSidebarContext.Provider value={leftSidebarContextValue}>
+      <div className="flex min-h-screen bg-background text-foreground">
+        {leftSidebarOpen && (
+          <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+            <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-3">
+              <Link
+                to="/workstreams"
+                className="flex min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 outline-none transition-colors hover:bg-background/40 focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+              >
+                <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground shadow-xs">
+                  <span className="font-mono text-xs font-semibold">H</span>
+                </div>
+                <div className="flex min-w-0 flex-col">
+                  <span className="text-sm font-semibold leading-none tracking-tight text-sidebar-foreground">
+                    Harness
+                  </span>
+                  <span className="mt-1 text-[11px] leading-none text-muted-foreground">
+                    Agent Workspace
+                  </span>
+                </div>
+              </Link>
+              <button
+                type="button"
+                onClick={toggleLeftSidebar}
+                aria-label="Collapse sidebar"
+                title="Collapse sidebar"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background/70 hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring cursor-pointer"
+              >
+                <PanelLeft className="size-4" />
+              </button>
+            </div>
 
         <nav
           className="flex flex-1 flex-col gap-1 overflow-y-auto p-3"
@@ -249,26 +309,47 @@ export function AppShell({ children }: AppShellProps) {
           )}
         </nav>
 
-        <div className="border-t border-sidebar-border p-3">
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Settings"
-            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-background/60 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring outline-none cursor-pointer"
-          >
-            <Settings className="size-4 shrink-0" />
-            <span>Settings</span>
-          </button>
-        </div>
-      </aside>
+            <div className="border-t border-sidebar-border p-3">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                aria-label="Settings"
+                className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-background/60 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring outline-none cursor-pointer"
+              >
+                <Settings className="size-4 shrink-0" />
+                <span>Settings</span>
+              </button>
+            </div>
+          </aside>
+        )}
 
-      {/^\/workstreams\/[^/]+$/.test(pathname) ? (
-        <main className="flex min-w-0 flex-1">{children}</main>
-      ) : (
-        <main className="flex-1">
-          <div className="mx-auto w-full max-w-5xl px-8 py-8">{children}</div>
-        </main>
-      )}
+        {/^\/workstreams\/[^/]+$/.test(pathname) ? (
+          <main className="flex min-w-0 flex-1">{children}</main>
+        ) : (
+          <main className="relative flex-1">
+            {!leftSidebarOpen && (
+              <div className="sticky top-0 z-20 flex h-12 items-center px-4">
+                <button
+                  type="button"
+                  onClick={toggleLeftSidebar}
+                  aria-label="Expand sidebar"
+                  title="Expand sidebar"
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                >
+                  <PanelLeft className="size-4" />
+                </button>
+              </div>
+            )}
+            <div
+              className={cn(
+                "mx-auto w-full max-w-5xl px-8",
+                leftSidebarOpen ? "py-8" : "pb-8 pt-2"
+              )}
+            >
+              {children}
+            </div>
+          </main>
+        )}
 
       {contextMenu && (
         <WorkstreamContextMenu
@@ -331,6 +412,7 @@ export function AppShell({ children }: AppShellProps) {
           <span>{feedback.message}</span>
         </div>
       )}
-    </div>
+      </div>
+    </LeftSidebarContext.Provider>
   );
 }
