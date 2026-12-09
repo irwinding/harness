@@ -105,8 +105,8 @@ function WorkstreamThreadPage() {
   const loadError = agentsError ?? threadError;
 
   return (
-    <div className="flex min-h-[calc(100vh-4rem)] flex-col">
-      <header className="mb-6 flex items-center justify-between gap-3 border-b border-border pb-3">
+    <div className="-mt-8 flex min-h-[calc(100vh-2rem)] flex-col">
+      <header className="sticky top-0 z-20 -mx-8 mb-6 flex items-center justify-between gap-3 border-b border-border bg-background/95 px-8 pt-4 pb-3 backdrop-blur-xs">
         <div className="flex min-w-0 items-center gap-2.5">
           {workstream ? (
             <h1 className="truncate text-base font-semibold tracking-tight text-foreground">

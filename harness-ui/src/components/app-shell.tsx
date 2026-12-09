@@ -125,7 +125,7 @@ export function AppShell({ children }: AppShellProps) {
       <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
         <Link
           to="/workstreams"
-          className="flex items-center gap-2.5 border-b border-sidebar-border px-5 py-4 outline-none transition-colors hover:bg-background/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
+          className="flex items-center gap-2.5 px-5 py-4 outline-none transition-colors hover:bg-background/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
         >
           <div className="flex size-7 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground shadow-xs">
             <span className="font-mono text-xs font-semibold">H</span>
@@ -228,13 +228,17 @@ export function AppShell({ children }: AppShellProps) {
                       });
                     }}
                     className={cn(
-                      "flex items-center rounded-md px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-background/60 hover:text-sidebar-foreground",
+                      "flex items-center rounded-md px-2.5 py-2 text-sm font-medium transition-colors",
                       isMenuOpen &&
-                        "bg-background/60 text-sidebar-foreground ring-1 ring-sidebar-ring/60"
+                        "bg-foreground/[0.06] text-sidebar-foreground ring-1 ring-sidebar-ring/60"
                     )}
+                    inactiveProps={{
+                      className:
+                        "text-muted-foreground hover:bg-foreground/[0.06] hover:text-sidebar-foreground",
+                    }}
                     activeProps={{
                       className:
-                        "bg-card text-foreground shadow-xs ring-1 ring-border hover:bg-card hover:text-foreground",
+                        "bg-foreground/[0.08] text-foreground hover:bg-foreground/[0.08] hover:text-foreground",
                     }}
                   >
                     <span className="truncate">{workstream.name}</span>
