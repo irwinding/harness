@@ -1,14 +1,21 @@
 use crate::agents::model::Agent;
 use crate::runtime::ApprovalDecisionKind;
 use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+pub const MAX_PREVIEW_BYTES: usize = 512 * 1024;
+pub const IGNORED_DIR_NAMES: &[&str] = &[".git", "node_modules", "target", "dist", ".tanstack"];
 
 #[derive(Debug)]
 pub enum WorkstreamError {
     InvalidName,
     InvalidRepoPath(String),
+    InvalidFilePath(String),
     EmptyUpdate,
     InvalidApprovalDecision,
     NotFound,
+    FileNotFound(String),
     ApprovalNotFound,
     Internal(String),
 }
@@ -175,6 +182,306 @@ pub struct CreateWorkstreamResponse {
     pub orchestrator: Agent,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileRoot {
+    Shared,
+    Repo,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileEntryKind {
+    Dir,
+    File,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: FileEntryKind,
+    pub size: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct ListFilesQuery {
+    pub path: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ListFilesResponse {
+    pub root: FileRoot,
+    pub base_path: String,
+    pub path: String,
+    pub entries: Vec<FileEntry>,
+}
+
+#[derive(Deserialize)]
+pub struct FileContentQuery {
+    pub path: Option<String>,
+    pub abs_path: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct FileContentResponse {
+    pub root: FileRoot,
+    pub path: String,
+    pub abs_path: String,
+    pub size: u64,
+    pub truncated: bool,
+    pub is_binary: bool,
+    pub content: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct OpenInIdeRequest {
+    pub abs_path: String,
+    pub line: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub struct OpenInIdeResponse {
+    pub opened: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelativeWorkspacePath(String);
+
+impl RelativeWorkspacePath {
+    pub fn parse_optional(raw: Option<String>) -> Result<Self, WorkstreamError> {
+        let Some(raw) = raw else {
+            return Ok(Self(String::new()));
+        };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Ok(Self(String::new()));
+        }
+        Self::parse_non_empty(trimmed)
+    }
+
+    pub fn parse_required(raw: String) -> Result<Self, WorkstreamError> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(WorkstreamError::InvalidFilePath(
+                "path cannot be empty".to_string(),
+            ));
+        }
+        Self::parse_non_empty(trimmed)
+    }
+
+    fn parse_non_empty(trimmed: &str) -> Result<Self, WorkstreamError> {
+        if trimmed.contains('\0') {
+            return Err(WorkstreamError::InvalidFilePath(
+                "path cannot contain NUL bytes".to_string(),
+            ));
+        }
+        let path = Path::new(trimmed);
+        if path.is_absolute() {
+            return Err(WorkstreamError::InvalidFilePath(
+                "path must be relative to workspace".to_string(),
+            ));
+        }
+
+        let mut parts: Vec<String> = Vec::new();
+        for component in path.components() {
+            match component {
+                Component::Normal(seg) => {
+                    parts.push(seg.to_string_lossy().into_owned());
+                }
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err(WorkstreamError::InvalidFilePath(
+                        "path cannot escape workspace root".to_string(),
+                    ));
+                }
+            }
+        }
+
+        Ok(Self(parts.join("/")))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbsoluteFilePath(String);
+
+impl AbsoluteFilePath {
+    pub fn parse(raw: String) -> Result<Self, WorkstreamError> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(WorkstreamError::InvalidFilePath(
+                "abs_path cannot be empty".to_string(),
+            ));
+        }
+        if trimmed.contains('\0') {
+            return Err(WorkstreamError::InvalidFilePath(
+                "abs_path cannot contain NUL bytes".to_string(),
+            ));
+        }
+        if !Path::new(trimmed).is_absolute() {
+            return Err(WorkstreamError::InvalidFilePath(
+                "abs_path must be an absolute path".to_string(),
+            ));
+        }
+        Ok(Self(trimmed.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileContentTarget {
+    RelativeShared(RelativeWorkspacePath),
+    Absolute(AbsoluteFilePath),
+}
+
+impl FileContentTarget {
+    pub fn parse(query: FileContentQuery) -> Result<Self, WorkstreamError> {
+        match (query.path, query.abs_path) {
+            (Some(path), None) => Ok(Self::RelativeShared(RelativeWorkspacePath::parse_required(
+                path,
+            )?)),
+            (None, Some(abs_path)) => Ok(Self::Absolute(AbsoluteFilePath::parse(abs_path)?)),
+            (Some(_), Some(_)) => Err(WorkstreamError::InvalidFilePath(
+                "provide only one of 'path' or 'abs_path'".to_string(),
+            )),
+            (None, None) => Err(WorkstreamError::InvalidFilePath(
+                "either 'path' or 'abs_path' is required".to_string(),
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenInIdeTarget {
+    pub abs_path: AbsoluteFilePath,
+    pub line: Option<u32>,
+}
+
+impl OpenInIdeTarget {
+    pub fn parse(req: OpenInIdeRequest) -> Result<Self, WorkstreamError> {
+        let abs_path = AbsoluteFilePath::parse(req.abs_path)?;
+        let line = req.line.filter(|&l| l > 0);
+        Ok(Self { abs_path, line })
+    }
+}
+
+pub fn is_ignored_entry(name: &str) -> bool {
+    IGNORED_DIR_NAMES.contains(&name)
+}
+
+pub fn format_relative_path(base: &Path, target: &Path) -> String {
+    match target.strip_prefix(base) {
+        Ok(rel) => rel
+            .components()
+            .filter_map(|c| match c {
+                Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("/"),
+        Err(_) => String::new(),
+    }
+}
+
+pub fn resolve_shared_path(
+    workspace_path: &str,
+    rel: &RelativeWorkspacePath,
+) -> Result<(PathBuf, PathBuf), WorkstreamError> {
+    let canonical_base = std::fs::canonicalize(workspace_path).map_err(|err| {
+        if err.kind() == io::ErrorKind::NotFound {
+            WorkstreamError::FileNotFound("workspace directory not found".to_string())
+        } else {
+            WorkstreamError::Internal(err.to_string())
+        }
+    })?;
+
+    let candidate = if rel.as_str().is_empty() {
+        canonical_base.clone()
+    } else {
+        canonical_base.join(rel.as_str())
+    };
+
+    let canonical_target = std::fs::canonicalize(&candidate).map_err(|err| {
+        if err.kind() == io::ErrorKind::NotFound {
+            WorkstreamError::FileNotFound(format!("path not found: {}", rel.as_str()))
+        } else {
+            WorkstreamError::InvalidFilePath(err.to_string())
+        }
+    })?;
+
+    if !canonical_target.starts_with(&canonical_base) {
+        return Err(WorkstreamError::InvalidFilePath(
+            "path escapes workspace root".to_string(),
+        ));
+    }
+
+    Ok((canonical_base, canonical_target))
+}
+
+pub fn resolve_contained_abs_path(
+    workspace_path: &str,
+    repo_path: Option<&str>,
+    abs: &AbsoluteFilePath,
+) -> Result<(FileRoot, PathBuf, PathBuf), WorkstreamError> {
+    let canonical_target = std::fs::canonicalize(abs.as_str()).map_err(|err| {
+        if err.kind() == io::ErrorKind::NotFound {
+            WorkstreamError::FileNotFound(format!("file not found: {}", abs.as_str()))
+        } else {
+            WorkstreamError::InvalidFilePath(err.to_string())
+        }
+    })?;
+
+    if let Ok(canonical_ws) = std::fs::canonicalize(workspace_path)
+        && canonical_target.starts_with(&canonical_ws)
+    {
+        return Ok((FileRoot::Shared, canonical_ws, canonical_target));
+    }
+
+    if let Some(rp) = repo_path
+        && let Ok(canonical_repo) = std::fs::canonicalize(rp)
+        && canonical_target.starts_with(&canonical_repo)
+    {
+        return Ok((FileRoot::Repo, canonical_repo, canonical_target));
+    }
+
+    Err(WorkstreamError::InvalidFilePath(
+        "path is outside workstream shared space and repository".to_string(),
+    ))
+}
+
+pub fn decode_file_preview(bytes: &[u8], total_size: u64) -> (bool, bool, Option<String>) {
+    let truncated = total_size > MAX_PREVIEW_BYTES as u64 || bytes.len() > MAX_PREVIEW_BYTES;
+    let slice = &bytes[..bytes.len().min(MAX_PREVIEW_BYTES)];
+
+    if slice.contains(&0) {
+        return (truncated, true, None);
+    }
+
+    match std::str::from_utf8(slice) {
+        Ok(text) => (truncated, false, Some(text.to_string())),
+        Err(err) => {
+            if truncated && err.error_len().is_none() {
+                let valid = &slice[..err.valid_up_to()];
+                let text = std::str::from_utf8(valid).unwrap_or_default().to_string();
+                (truncated, false, Some(text))
+            } else {
+                (truncated, true, None)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,5 +617,68 @@ mod tests {
         ));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn relative_workspace_path_normalizes_and_rejects_traversal() {
+        assert_eq!(
+            RelativeWorkspacePath::parse_optional(None)
+                .unwrap()
+                .as_str(),
+            ""
+        );
+        assert_eq!(
+            RelativeWorkspacePath::parse_optional(Some("  ".to_string()))
+                .unwrap()
+                .as_str(),
+            ""
+        );
+        assert_eq!(
+            RelativeWorkspacePath::parse_optional(Some(" ./plans/./spec.md ".to_string()))
+                .unwrap()
+                .as_str(),
+            "plans/spec.md"
+        );
+        assert!(matches!(
+            RelativeWorkspacePath::parse_optional(Some("../secret.txt".to_string())),
+            Err(WorkstreamError::InvalidFilePath(_))
+        ));
+        assert!(matches!(
+            RelativeWorkspacePath::parse_optional(Some("plans/../../etc/passwd".to_string())),
+            Err(WorkstreamError::InvalidFilePath(_))
+        ));
+        assert!(matches!(
+            RelativeWorkspacePath::parse_optional(Some("/etc/passwd".to_string())),
+            Err(WorkstreamError::InvalidFilePath(_))
+        ));
+        assert!(matches!(
+            RelativeWorkspacePath::parse_required("   ".to_string()),
+            Err(WorkstreamError::InvalidFilePath(_))
+        ));
+    }
+
+    #[test]
+    fn decode_file_preview_handles_text_binary_and_truncation() {
+        let (truncated, is_binary, content) = decode_file_preview(b"hello world", 11);
+        assert!(!truncated);
+        assert!(!is_binary);
+        assert_eq!(content.as_deref(), Some("hello world"));
+
+        let (truncated, is_binary, content) = decode_file_preview(b"abc\0def", 7);
+        assert!(!truncated);
+        assert!(is_binary);
+        assert!(content.is_none());
+
+        let (truncated, is_binary, content) = decode_file_preview(&[0xff, 0xfe, 0xfd], 3);
+        assert!(!truncated);
+        assert!(is_binary);
+        assert!(content.is_none());
+
+        let oversized = vec![b'a'; MAX_PREVIEW_BYTES + 10];
+        let (truncated, is_binary, content) =
+            decode_file_preview(&oversized, oversized.len() as u64);
+        assert!(truncated);
+        assert!(!is_binary);
+        assert_eq!(content.unwrap().len(), MAX_PREVIEW_BYTES);
     }
 }

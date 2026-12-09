@@ -37,7 +37,7 @@ type ThreadAction =
     }
   | { type: "CONFIRM_USER_TURN"; tempTurnId: string; turnId: string }
   | { type: "ROLLBACK_USER_TURN"; tempTurnId: string }
-  | { type: "SSE_EVENT"; event: WorkstreamSseEvent; orchestratorId: string }
+  | { type: "SSE_EVENT"; event: WorkstreamSseEvent; activeAgentId: string }
   | {
       type: "LOCAL_APPROVAL_RESOLVED";
       requestId: string;
@@ -425,10 +425,10 @@ function threadReducer(
       };
 
     case "SSE_EVENT": {
-      const { event, orchestratorId } = action;
+      const { event, activeAgentId } = action;
       switch (event.type) {
         case "turn.started": {
-          if (event.data.agent_id !== orchestratorId) return state;
+          if (event.data.agent_id !== activeAgentId) return state;
           const existingIdx = state.turns.findIndex(
             (t) => t.id === event.data.turn_id
           );
@@ -467,7 +467,7 @@ function threadReducer(
         }
 
         case "item.started": {
-          if (event.data.agent_id !== orchestratorId) return state;
+          if (event.data.agent_id !== activeAgentId) return state;
           return {
             ...state,
             turns: upsertItemInTurns(state.turns, event.data.item, "started"),
@@ -475,7 +475,7 @@ function threadReducer(
         }
 
         case "message.delta": {
-          if (event.data.agent_id !== orchestratorId) return state;
+          if (event.data.agent_id !== activeAgentId) return state;
           return {
             ...state,
             turns: appendDeltaInTurns(
@@ -487,7 +487,7 @@ function threadReducer(
         }
 
         case "item.completed": {
-          if (event.data.agent_id !== orchestratorId) return state;
+          if (event.data.agent_id !== activeAgentId) return state;
           return {
             ...state,
             turns: upsertItemInTurns(state.turns, event.data.item, "completed"),
@@ -495,7 +495,7 @@ function threadReducer(
         }
 
         case "turn.completed": {
-          if (event.data.agent_id !== orchestratorId) return state;
+          if (event.data.agent_id !== activeAgentId) return state;
           const idx = state.turns.findIndex(
             (t) => t.id === event.data.turn_id
           );
@@ -521,7 +521,7 @@ function threadReducer(
         }
 
         case "turn.error": {
-          if (event.data.agent_id !== orchestratorId) return state;
+          if (event.data.agent_id !== activeAgentId) return state;
           const { turns: baseTurns, index } = ensureActiveTurnIndex(
             state.turns
           );
@@ -536,6 +536,7 @@ function threadReducer(
         }
 
         case "approval.requested": {
+          if (event.data.agent_id !== activeAgentId) return state;
           const approval: ApprovalEntry = {
             requestId: event.data.request_id,
             agentId: event.data.agent_id,
@@ -569,22 +570,28 @@ function threadReducer(
   }
 }
 
-export function useWorkstreamThread(workstreamId: string) {
+export function useWorkstreamThread(
+  workstreamId: string,
+  selectedAgentId?: string | null
+) {
   const queryClient = useQueryClient();
 
   const agentsQuery = useQuery(workstreamAgentsQueryOptions(workstreamId));
 
+  const agents = agentsQuery.data ?? [];
   const orchestrator =
-    agentsQuery.data?.find((a) => a.role_name === "orchestrator") ??
-    agentsQuery.data?.[0] ??
-    null;
+    agents.find((a) => a.role_name === "orchestrator") ?? agents[0] ?? null;
+  const workers = agents.filter((a) => a.role_name === "worker");
+  const activeAgent =
+    (selectedAgentId ? agents.find((a) => a.id === selectedAgentId) : null) ??
+    orchestrator;
 
-  const orchestratorId = orchestrator?.id ?? "";
-  const scopeKey = `${workstreamId}:${orchestratorId}`;
+  const activeAgentId = activeAgent?.id ?? "";
+  const scopeKey = `${workstreamId}:${activeAgentId}`;
 
   const threadQuery = useQuery({
-    ...agentThreadQueryOptions(orchestratorId),
-    enabled: Boolean(orchestratorId),
+    ...agentThreadQueryOptions(activeAgentId),
+    enabled: Boolean(activeAgentId),
   });
 
   const [state, dispatch] = useReducer(threadReducer, {
@@ -593,24 +600,24 @@ export function useWorkstreamThread(workstreamId: string) {
     turns: [],
   });
 
-  const orchestratorIdRef = useRef(orchestratorId);
-  orchestratorIdRef.current = orchestratorId;
+  const activeAgentIdRef = useRef(activeAgentId);
+  activeAgentIdRef.current = activeAgentId;
 
-  // Reset timeline when switching workstreams or orchestrators.
+  // Reset timeline when switching workstreams or active agents.
   useEffect(() => {
     dispatch({ type: "RESET", scopeKey });
   }, [scopeKey]);
 
   // Hydrate initial history from GET /api/agents/{id}/thread.
   useEffect(() => {
-    if (orchestratorId && threadQuery.data) {
+    if (activeAgentId && threadQuery.data) {
       dispatch({
         type: "HYDRATE",
         scopeKey,
         turns: threadQuery.data.turns,
       });
     }
-  }, [orchestratorId, scopeKey, threadQuery.data]);
+  }, [activeAgentId, scopeKey, threadQuery.data]);
 
   const updateCachedAgentStatus = useCallback(
     (agentId: string, status: AgentStatus) => {
@@ -647,27 +654,21 @@ export function useWorkstreamThread(workstreamId: string) {
           return;
         }
 
-        const currentOrchId = orchestratorIdRef.current;
-        if (!currentOrchId) return;
-
-        if (event.type === "turn.started" && event.data.agent_id === currentOrchId) {
-          updateCachedAgentStatus(currentOrchId, "running");
-        } else if (
-          event.type === "turn.completed" &&
-          event.data.agent_id === currentOrchId
-        ) {
-          updateCachedAgentStatus(currentOrchId, "idle");
-        } else if (
-          event.type === "turn.error" &&
-          event.data.agent_id === currentOrchId
-        ) {
-          updateCachedAgentStatus(currentOrchId, "error");
+        if (event.type === "turn.started") {
+          updateCachedAgentStatus(event.data.agent_id, "running");
+        } else if (event.type === "turn.completed") {
+          updateCachedAgentStatus(event.data.agent_id, "idle");
+        } else if (event.type === "turn.error") {
+          updateCachedAgentStatus(event.data.agent_id, "error");
         }
+
+        const currentAgentId = activeAgentIdRef.current;
+        if (!currentAgentId) return;
 
         dispatch({
           type: "SSE_EVENT",
           event,
-          orchestratorId: currentOrchId,
+          activeAgentId: currentAgentId,
         });
       },
     });
@@ -677,10 +678,10 @@ export function useWorkstreamThread(workstreamId: string) {
 
   const sendTurnMutation = useMutation({
     mutationFn: async (request: StartAgentTurnRequest) => {
-      if (!orchestratorId) {
-        throw new Error("No orchestrator agent is available for this workstream.");
+      if (!activeAgentId) {
+        throw new Error("No agent is available for this workstream.");
       }
-      return startAgentTurn(orchestratorId, request);
+      return startAgentTurn(activeAgentId, request);
     },
     onMutate: (request) => {
       const tempTurnId = `optimistic-turn-${Date.now()}`;
@@ -688,10 +689,10 @@ export function useWorkstreamThread(workstreamId: string) {
         type: "OPTIMISTIC_USER_TURN",
         tempTurnId,
         prompt: request.prompt,
-        appendToActive: orchestrator?.status === "running",
+        appendToActive: activeAgent?.status === "running",
       });
-      if (orchestratorId) {
-        updateCachedAgentStatus(orchestratorId, "running");
+      if (activeAgentId) {
+        updateCachedAgentStatus(activeAgentId, "running");
       }
       return { tempTurnId };
     },
@@ -709,7 +710,7 @@ export function useWorkstreamThread(workstreamId: string) {
       if (context?.tempTurnId) {
         dispatch({ type: "ROLLBACK_USER_TURN", tempTurnId: context.tempTurnId });
       }
-      if (orchestratorId) {
+      if (activeAgentId) {
         void queryClient.invalidateQueries({
           queryKey: workstreamAgentsQueryKey(workstreamId),
         });
@@ -726,15 +727,18 @@ export function useWorkstreamThread(workstreamId: string) {
   );
 
   const isSubmitting = sendTurnMutation.isPending;
-  const isRunning = orchestrator?.status === "running" || isSubmitting;
+  const isRunning = activeAgent?.status === "running" || isSubmitting;
 
   return {
+    agents,
+    workers,
     orchestrator,
+    activeAgent,
     turns: state.turns,
     isLoadingAgents: agentsQuery.isPending,
     agentsError: agentsQuery.error,
     refetchAgents: agentsQuery.refetch,
-    isLoadingThread: Boolean(orchestratorId) && threadQuery.isPending,
+    isLoadingThread: Boolean(activeAgentId) && threadQuery.isPending,
     threadError: threadQuery.error,
     refetchThread: threadQuery.refetch,
     isRunning,

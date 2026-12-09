@@ -84,3 +84,114 @@ export function workstreamsQueryOptions() {
     queryFn: listWorkstreams,
   });
 }
+
+export type FileRoot = "shared" | "repo";
+export type FileEntryKind = "dir" | "file";
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  kind: FileEntryKind;
+  size: number | null;
+}
+
+export interface ListFilesResponse {
+  root: FileRoot;
+  base_path: string;
+  path: string;
+  entries: FileEntry[];
+}
+
+export interface FileContentResponse {
+  root: FileRoot;
+  path: string;
+  abs_path: string;
+  size: number;
+  truncated: boolean;
+  is_binary: boolean;
+  content: string | null;
+}
+
+export interface OpenInIdeRequest {
+  abs_path: string;
+  line?: number;
+}
+
+export interface OpenInIdeResponse {
+  opened: boolean;
+}
+
+export type FileContentQueryTarget =
+  | { kind: "shared"; path: string }
+  | { kind: "abs"; absPath: string };
+
+export function workstreamFilesQueryKey(workstreamId: string, path = "") {
+  return ["workstreams", workstreamId, "files", path] as const;
+}
+
+export function workstreamFileContentQueryKey(
+  workstreamId: string,
+  target: FileContentQueryTarget
+) {
+  return [
+    "workstreams",
+    workstreamId,
+    "file-content",
+    target.kind,
+    target.kind === "shared" ? target.path : target.absPath,
+  ] as const;
+}
+
+export function listWorkstreamFiles(
+  workstreamId: string,
+  path = ""
+): Promise<ListFilesResponse> {
+  const qs = path ? `?path=${encodeURIComponent(path)}` : "";
+  return apiFetch<ListFilesResponse>(
+    `/workstreams/${encodeURIComponent(workstreamId)}/files${qs}`
+  );
+}
+
+export function getWorkstreamFileContent(
+  workstreamId: string,
+  target: FileContentQueryTarget
+): Promise<FileContentResponse> {
+  const qs =
+    target.kind === "shared"
+      ? `?path=${encodeURIComponent(target.path)}`
+      : `?abs_path=${encodeURIComponent(target.absPath)}`;
+  return apiFetch<FileContentResponse>(
+    `/workstreams/${encodeURIComponent(workstreamId)}/files/content${qs}`
+  );
+}
+
+export function openWorkstreamFileInIde(
+  workstreamId: string,
+  input: OpenInIdeRequest
+): Promise<OpenInIdeResponse> {
+  return apiFetch<OpenInIdeResponse>(
+    `/workstreams/${encodeURIComponent(workstreamId)}/files/open-in-ide`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export function workstreamFilesQueryOptions(workstreamId: string, path = "") {
+  return queryOptions({
+    queryKey: workstreamFilesQueryKey(workstreamId, path),
+    queryFn: () => listWorkstreamFiles(workstreamId, path),
+  });
+}
+
+export function workstreamFileContentQueryOptions(
+  workstreamId: string,
+  target: FileContentQueryTarget
+) {
+  return queryOptions({
+    queryKey: workstreamFileContentQueryKey(workstreamId, target),
+    queryFn: () => getWorkstreamFileContent(workstreamId, target),
+    retry: false,
+  });
+}

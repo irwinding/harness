@@ -1,7 +1,10 @@
 use super::model::{
-    ApprovalDecision, CreateWorkstreamRequest, CreateWorkstreamResponse, ListWorkstreamsQuery,
-    PickDirectoryResponse, RepoPath, ResolveApprovalRequest, ResolveApprovalResponse,
-    UpdateWorkstreamRequest, Workstream, WorkstreamError, WorkstreamName, WorkstreamUpdate,
+    ApprovalDecision, CreateWorkstreamRequest, CreateWorkstreamResponse, FileContentQuery,
+    FileContentResponse, FileContentTarget, ListFilesQuery, ListFilesResponse,
+    ListWorkstreamsQuery, OpenInIdeRequest, OpenInIdeResponse, OpenInIdeTarget,
+    PickDirectoryResponse, RelativeWorkspacePath, RepoPath, ResolveApprovalRequest,
+    ResolveApprovalResponse, UpdateWorkstreamRequest, Workstream, WorkstreamError, WorkstreamName,
+    WorkstreamUpdate,
 };
 use super::service;
 use crate::state::AppState;
@@ -22,6 +25,7 @@ fn map_err(err: WorkstreamError) -> (StatusCode, String) {
             "workstream name cannot be empty".to_string(),
         ),
         WorkstreamError::InvalidRepoPath(msg) => (StatusCode::BAD_REQUEST, msg),
+        WorkstreamError::InvalidFilePath(msg) => (StatusCode::BAD_REQUEST, msg),
         WorkstreamError::EmptyUpdate => (
             StatusCode::BAD_REQUEST,
             "at least one of 'name' or 'status' must be provided".to_string(),
@@ -31,6 +35,7 @@ fn map_err(err: WorkstreamError) -> (StatusCode, String) {
             "decision must be 'accept' or 'decline'".to_string(),
         ),
         WorkstreamError::NotFound => (StatusCode::NOT_FOUND, "workstream not found".to_string()),
+        WorkstreamError::FileNotFound(msg) => (StatusCode::NOT_FOUND, msg),
         WorkstreamError::ApprovalNotFound => (
             StatusCode::NOT_FOUND,
             "pending approval not found".to_string(),
@@ -124,6 +129,40 @@ pub async fn resolve_approval(
     .await
     .map_err(map_err)?;
     Ok(Json(resolved))
+}
+
+pub async fn list_files(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<ListFilesQuery>,
+) -> Result<Json<ListFilesResponse>, (StatusCode, String)> {
+    let rel_path = RelativeWorkspacePath::parse_optional(query.path).map_err(map_err)?;
+    let conn = state.db.lock().unwrap();
+    let response = service::list_files(&conn, &id, rel_path).map_err(map_err)?;
+    Ok(Json(response))
+}
+
+pub async fn get_file_content(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<FileContentQuery>,
+) -> Result<Json<FileContentResponse>, (StatusCode, String)> {
+    let target = FileContentTarget::parse(query).map_err(map_err)?;
+    let conn = state.db.lock().unwrap();
+    let response = service::get_file_content(&conn, &id, target).map_err(map_err)?;
+    Ok(Json(response))
+}
+
+pub async fn open_in_ide(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<OpenInIdeRequest>,
+) -> Result<Json<OpenInIdeResponse>, (StatusCode, String)> {
+    let target = OpenInIdeTarget::parse(body).map_err(map_err)?;
+    let response = service::open_in_ide(&state.db, &id, target)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(response))
 }
 
 #[cfg(target_os = "macos")]

@@ -1,6 +1,9 @@
 use super::model::{
-    ApprovalDecision, CreateWorkstreamResponse, RepoPath, ResolveApprovalResponse, Workstream,
-    WorkstreamError, WorkstreamName, WorkstreamStatus, WorkstreamUpdate,
+    ApprovalDecision, CreateWorkstreamResponse, FileContentResponse, FileContentTarget, FileEntry,
+    FileEntryKind, FileRoot, ListFilesResponse, MAX_PREVIEW_BYTES, OpenInIdeResponse,
+    OpenInIdeTarget, RelativeWorkspacePath, RepoPath, ResolveApprovalResponse, Workstream,
+    WorkstreamError, WorkstreamName, WorkstreamStatus, WorkstreamUpdate, decode_file_preview,
+    format_relative_path, is_ignored_entry, resolve_contained_abs_path, resolve_shared_path,
 };
 use super::repo;
 use crate::agents::{
@@ -11,7 +14,9 @@ use crate::agents::{
 use crate::runtime::{CodexRuntime, RuntimeError, ThreadStartConfig};
 use crate::shared;
 use rusqlite::Connection;
+use std::cmp::Ordering;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -212,4 +217,200 @@ pub async fn resolve_approval(
         request_id: request_id.to_string(),
         decision: decision.as_str().to_string(),
     })
+}
+
+pub fn list_files(
+    conn: &Connection,
+    workstream_id: &str,
+    rel_path: RelativeWorkspacePath,
+) -> Result<ListFilesResponse, WorkstreamError> {
+    let workstream = get_workstream(conn, workstream_id)?;
+    let (canonical_base, canonical_target) =
+        resolve_shared_path(&workstream.workspace_path, &rel_path)?;
+
+    if !canonical_target.is_dir() {
+        return Err(WorkstreamError::InvalidFilePath(
+            "path is not a directory".to_string(),
+        ));
+    }
+
+    let read_dir =
+        fs::read_dir(&canonical_target).map_err(|e| WorkstreamError::Internal(e.to_string()))?;
+
+    let mut entries: Vec<FileEntry> = Vec::new();
+    for entry_result in read_dir {
+        let entry = entry_result.map_err(|e| WorkstreamError::Internal(e.to_string()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_ignored_entry(&name) {
+            continue;
+        }
+
+        let entry_path = entry.path();
+        let Ok(canonical_entry) = fs::canonicalize(&entry_path) else {
+            continue;
+        };
+        if !canonical_entry.starts_with(&canonical_base) {
+            continue;
+        }
+        let Ok(metadata) = fs::metadata(&canonical_entry) else {
+            continue;
+        };
+
+        let (kind, size) = if metadata.is_dir() {
+            (FileEntryKind::Dir, None)
+        } else {
+            (FileEntryKind::File, Some(metadata.len()))
+        };
+
+        entries.push(FileEntry {
+            name,
+            path: format_relative_path(&canonical_base, &canonical_entry),
+            kind,
+            size,
+        });
+    }
+
+    entries.sort_by(|a, b| match (a.kind, b.kind) {
+        (FileEntryKind::Dir, FileEntryKind::File) => Ordering::Less,
+        (FileEntryKind::File, FileEntryKind::Dir) => Ordering::Greater,
+        _ => a
+            .name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.name.cmp(&b.name)),
+    });
+
+    Ok(ListFilesResponse {
+        root: FileRoot::Shared,
+        base_path: canonical_base.to_string_lossy().into_owned(),
+        path: rel_path.into_inner(),
+        entries,
+    })
+}
+
+pub fn get_file_content(
+    conn: &Connection,
+    workstream_id: &str,
+    target: FileContentTarget,
+) -> Result<FileContentResponse, WorkstreamError> {
+    let workstream = get_workstream(conn, workstream_id)?;
+
+    let (root, canonical_base, canonical_target) = match target {
+        FileContentTarget::RelativeShared(rel) => {
+            let (base, file_path) = resolve_shared_path(&workstream.workspace_path, &rel)?;
+            (FileRoot::Shared, base, file_path)
+        }
+        FileContentTarget::Absolute(abs) => resolve_contained_abs_path(
+            &workstream.workspace_path,
+            workstream.repo_path.as_deref(),
+            &abs,
+        )?,
+    };
+
+    let metadata = fs::metadata(&canonical_target).map_err(|err| {
+        if err.kind() == io::ErrorKind::NotFound {
+            WorkstreamError::FileNotFound("file not found".to_string())
+        } else {
+            WorkstreamError::Internal(err.to_string())
+        }
+    })?;
+
+    if !metadata.is_file() {
+        return Err(WorkstreamError::InvalidFilePath(
+            "path is not a file".to_string(),
+        ));
+    }
+
+    let size = metadata.len();
+    let file =
+        fs::File::open(&canonical_target).map_err(|e| WorkstreamError::Internal(e.to_string()))?;
+    let mut buffer = Vec::new();
+    file.take((MAX_PREVIEW_BYTES + 1) as u64)
+        .read_to_end(&mut buffer)
+        .map_err(|e| WorkstreamError::Internal(e.to_string()))?;
+
+    let (truncated, is_binary, content) = decode_file_preview(&buffer, size);
+
+    Ok(FileContentResponse {
+        root,
+        path: format_relative_path(&canonical_base, &canonical_target),
+        abs_path: canonical_target.to_string_lossy().into_owned(),
+        size,
+        truncated,
+        is_binary,
+        content,
+    })
+}
+
+pub async fn open_in_ide(
+    db: &Arc<Mutex<Connection>>,
+    workstream_id: &str,
+    target: OpenInIdeTarget,
+) -> Result<OpenInIdeResponse, WorkstreamError> {
+    let canonical_target = {
+        let conn = db.lock().unwrap();
+        let workstream = get_workstream(&conn, workstream_id)?;
+        let (_, _, resolved) = resolve_contained_abs_path(
+            &workstream.workspace_path,
+            workstream.repo_path.as_deref(),
+            &target.abs_path,
+        )?;
+        resolved
+    };
+
+    let abs_str = canonical_target.to_string_lossy().into_owned();
+    launch_in_ide(&abs_str, target.line).await?;
+
+    Ok(OpenInIdeResponse { opened: true })
+}
+
+#[cfg(target_os = "macos")]
+async fn launch_in_ide(abs_path: &str, line: Option<u32>) -> Result<(), WorkstreamError> {
+    let mut cursor_cmd = tokio::process::Command::new("cursor");
+    if let Some(line_num) = line {
+        cursor_cmd
+            .arg("--goto")
+            .arg(format!("{abs_path}:{line_num}"));
+    } else {
+        cursor_cmd.arg(abs_path);
+    }
+
+    match cursor_cmd.status().await {
+        Ok(status) if status.success() => return Ok(()),
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(WorkstreamError::Internal(err.to_string())),
+    }
+
+    if Path::new("/Applications/Cursor.app").exists() {
+        let status = tokio::process::Command::new("open")
+            .args(["-a", "Cursor", abs_path])
+            .status()
+            .await
+            .map_err(|e| WorkstreamError::Internal(e.to_string()))?;
+        if status.success() {
+            return Ok(());
+        }
+    }
+
+    let status = tokio::process::Command::new("open")
+        .arg(abs_path)
+        .status()
+        .await
+        .map_err(|e| WorkstreamError::Internal(e.to_string()))?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(WorkstreamError::Internal(
+            "failed to open file in IDE".to_string(),
+        ))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn launch_in_ide(_abs_path: &str, _line: Option<u32>) -> Result<(), WorkstreamError> {
+    Err(WorkstreamError::Internal(
+        "open in IDE is only supported on macOS".to_string(),
+    ))
 }
