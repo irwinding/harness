@@ -6,10 +6,12 @@ import {
   ArrowDown,
   ChevronRight,
   MessageSquare,
+  PanelLeft,
   PanelRight,
   RefreshCw,
 } from "lucide-react";
 
+import { useLeftSidebar } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import {
   ActivityGroup,
@@ -54,6 +56,7 @@ export const Route = createFileRoute("/workstreams/$workstreamId")({
 
 function WorkstreamThreadPage() {
   const { workstreamId } = Route.useParams();
+  const { open: leftSidebarOpen, toggle: toggleLeftSidebar } = useLeftSidebar();
 
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(
     readInitialSidebarOpen
@@ -184,6 +187,17 @@ function WorkstreamThreadPage() {
       <div className="flex min-h-screen min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/95 px-6 backdrop-blur-xs">
           <div className="flex min-w-0 items-center gap-2">
+            {!leftSidebarOpen && (
+              <button
+                type="button"
+                onClick={toggleLeftSidebar}
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+              >
+                <PanelLeft className="size-4" />
+              </button>
+            )}
             {workstreamsQuery.isPending && !workstream ? (
               <div className="h-5 w-40 animate-pulse rounded bg-muted" />
             ) : isViewingWorker && activeAgent ? (

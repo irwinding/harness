@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -401,6 +401,45 @@ function FilePreviewPane({
   );
 }
 
+const RIGHT_SIDEBAR_WIDTH_STORAGE_KEY = "harness.rightSidebarWidth";
+const DEFAULT_RIGHT_SIDEBAR_WIDTH = 384;
+const MIN_RIGHT_SIDEBAR_WIDTH = 280;
+const MAX_RIGHT_SIDEBAR_WIDTH = 640;
+
+function getMaxRightSidebarWidth(): number {
+  if (typeof window === "undefined") return MAX_RIGHT_SIDEBAR_WIDTH;
+  return Math.max(
+    MIN_RIGHT_SIDEBAR_WIDTH,
+    Math.min(MAX_RIGHT_SIDEBAR_WIDTH, Math.floor(window.innerWidth * 0.5))
+  );
+}
+
+function clampRightSidebarWidth(width: number): number {
+  const max = getMaxRightSidebarWidth();
+  return Math.min(max, Math.max(MIN_RIGHT_SIDEBAR_WIDTH, Math.round(width)));
+}
+
+function readInitialRightSidebarWidth(): number {
+  if (typeof window === "undefined") return DEFAULT_RIGHT_SIDEBAR_WIDTH;
+  try {
+    const raw = window.localStorage.getItem(RIGHT_SIDEBAR_WIDTH_STORAGE_KEY);
+    if (raw === null) return DEFAULT_RIGHT_SIDEBAR_WIDTH;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return DEFAULT_RIGHT_SIDEBAR_WIDTH;
+    return clampRightSidebarWidth(parsed);
+  } catch {
+    return DEFAULT_RIGHT_SIDEBAR_WIDTH;
+  }
+}
+
+function persistRightSidebarWidth(width: number): void {
+  try {
+    window.localStorage.setItem(RIGHT_SIDEBAR_WIDTH_STORAGE_KEY, String(width));
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
 export function WorkstreamRightSidebar({
   workstreamId,
   open,
@@ -414,6 +453,75 @@ export function WorkstreamRightSidebar({
   onPreviewUnavailable,
 }: WorkstreamRightSidebarProps) {
   const queryClient = useQueryClient();
+  const [width, setWidth] = useState<number>(readInitialRightSidebarWidth);
+  const [isDragging, setIsDragging] = useState(false);
+  const widthRef = useRef(width);
+  widthRef.current = width;
+  const cleanupDragRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    function handleWindowResize() {
+      setWidth((prev) => clampRightSidebarWidth(prev));
+    }
+    window.addEventListener("resize", handleWindowResize, { passive: true });
+    return () => {
+      window.removeEventListener("resize", handleWindowResize);
+      cleanupDragRef.current?.();
+    };
+  }, []);
+
+  const handleResizePointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      cleanupDragRef.current?.();
+
+      const startX = event.clientX;
+      const startWidth = widthRef.current;
+      const prevUserSelect = document.body.style.userSelect;
+      const prevCursor = document.body.style.cursor;
+
+      setIsDragging(true);
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "col-resize";
+
+      function handlePointerMove(moveEvent: PointerEvent) {
+        const nextWidth = clampRightSidebarWidth(
+          startWidth + (startX - moveEvent.clientX)
+        );
+        widthRef.current = nextWidth;
+        setWidth(nextWidth);
+      }
+
+      function cleanup() {
+        window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("pointerup", handlePointerEnd);
+        window.removeEventListener("pointercancel", handlePointerEnd);
+        document.body.style.userSelect = prevUserSelect;
+        document.body.style.cursor = prevCursor;
+        cleanupDragRef.current = null;
+      }
+
+      function handlePointerEnd() {
+        cleanup();
+        setIsDragging(false);
+        persistRightSidebarWidth(widthRef.current);
+      }
+
+      cleanupDragRef.current = cleanup;
+      window.addEventListener("pointermove", handlePointerMove);
+      window.addEventListener("pointerup", handlePointerEnd);
+      window.addEventListener("pointercancel", handlePointerEnd);
+    },
+    []
+  );
+
+  const handleResizeDoubleClick = useCallback(() => {
+    const resetWidth = clampRightSidebarWidth(DEFAULT_RIGHT_SIDEBAR_WIDTH);
+    widthRef.current = resetWidth;
+    setWidth(resetWidth);
+    persistRightSidebarWidth(resetWidth);
+  }, []);
 
   if (!open) {
     return null;
@@ -428,8 +536,26 @@ export function WorkstreamRightSidebar({
   return (
     <aside
       data-slot="workstream-right-sidebar"
-      className="sticky top-0 flex h-screen w-96 shrink-0 flex-col border-l border-sidebar-border bg-sidebar text-sidebar-foreground"
+      style={{ width: `${width}px` }}
+      className="sticky top-0 flex h-screen shrink-0 flex-col border-l border-sidebar-border bg-sidebar text-sidebar-foreground"
     >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize sidebar"
+        aria-valuenow={width}
+        aria-valuemin={MIN_RIGHT_SIDEBAR_WIDTH}
+        aria-valuemax={getMaxRightSidebarWidth()}
+        title="Drag to resize, double-click to reset"
+        data-slot="right-sidebar-resize-handle"
+        onPointerDown={handleResizePointerDown}
+        onDoubleClick={handleResizeDoubleClick}
+        className={cn(
+          "absolute inset-y-0 -left-[3px] z-30 w-1.5 touch-none select-none cursor-col-resize transition-colors hover:bg-primary/40",
+          isDragging && "bg-primary/60"
+        )}
+      />
+
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
         <div
           role="tablist"
