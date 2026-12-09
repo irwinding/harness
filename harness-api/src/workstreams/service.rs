@@ -52,12 +52,18 @@ pub fn orchestrator_developer_instructions(
         Some(repo) => format!(
             "You are the orchestrator agent for workstream {workstream_id}. \
              Your working directory is the anchored repository at {repo}. \
-             Your workstream Shared File Space is at {shared_workspace_path} — store shared plans, \
-             hand-offs, and scratch artifacts there instead of polluting the repository."
+             Your workstream Shared File Space is at {shared_workspace_path}. \
+             Unless the user explicitly names another destination file, save all non-repo files \
+             (preferences, notes, plans, hand-offs, and scratch artifacts) inside \
+             {shared_workspace_path} rather than the repository or external paths such as global \
+             profiles or vaults."
         ),
         None => format!(
             "You are the orchestrator agent for workstream {workstream_id}. \
-             You have read/write access to this workstream's Shared File Space at {shared_workspace_path}."
+             Your workstream Shared File Space is at {shared_workspace_path}. \
+             Unless the user explicitly names another destination file, save all files \
+             (preferences, notes, plans, hand-offs, and scratch artifacts) inside \
+             {shared_workspace_path} rather than external paths such as global profiles or vaults."
         ),
     }
 }
@@ -413,4 +419,44 @@ async fn launch_in_ide(_abs_path: &str, _line: Option<u32>) -> Result<(), Workst
     Err(WorkstreamError::Internal(
         "open in IDE is only supported on macOS".to_string(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::orchestrator_developer_instructions;
+
+    #[test]
+    fn orchestrator_developer_instructions_with_repo_defaults_non_repo_saves_to_shared_space() {
+        let instructions = orchestrator_developer_instructions(
+            "ws-123",
+            "/tmp/workspaces/ws-123",
+            Some("/tmp/repo"),
+        );
+
+        assert_eq!(
+            instructions,
+            "You are the orchestrator agent for workstream ws-123. \
+             Your working directory is the anchored repository at /tmp/repo. \
+             Your workstream Shared File Space is at /tmp/workspaces/ws-123. \
+             Unless the user explicitly names another destination file, save all non-repo files \
+             (preferences, notes, plans, hand-offs, and scratch artifacts) inside \
+             /tmp/workspaces/ws-123 rather than the repository or external paths such as global \
+             profiles or vaults."
+        );
+    }
+
+    #[test]
+    fn orchestrator_developer_instructions_without_repo_defaults_all_saves_to_shared_space() {
+        let instructions =
+            orchestrator_developer_instructions("ws-456", "/tmp/workspaces/ws-456", None);
+
+        assert_eq!(
+            instructions,
+            "You are the orchestrator agent for workstream ws-456. \
+             Your workstream Shared File Space is at /tmp/workspaces/ws-456. \
+             Unless the user explicitly names another destination file, save all files \
+             (preferences, notes, plans, hand-offs, and scratch artifacts) inside \
+             /tmp/workspaces/ws-456 rather than external paths such as global profiles or vaults."
+        );
+    }
 }
