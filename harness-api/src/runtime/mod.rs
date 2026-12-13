@@ -66,6 +66,12 @@ pub trait CodexRuntime: Send + Sync {
         prompt: &str,
     ) -> Result<String, RuntimeError>;
 
+    async fn interrupt_turn(
+        &self,
+        workstream_id: &str,
+        thread_id: &str,
+    ) -> Result<(), RuntimeError>;
+
     async fn resolve_approval(
         &self,
         workstream_id: &str,

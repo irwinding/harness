@@ -64,14 +64,14 @@ function LocalFileChip({
       onClick={handleClick}
       title={copied ? `Copied: ${href}` : href}
       data-slot="local-file-chip"
-      className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-foreground transition-colors hover:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer align-baseline"
+      className="inline-flex max-w-full items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-foreground transition-colors hover:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer align-baseline"
     >
       {copied ? (
         <Check className="size-3 shrink-0 text-[var(--status-sage-fg)]" />
       ) : (
         <FileCode2 className="size-3 shrink-0 text-muted-foreground" />
       )}
-      <span>{children}</span>
+      <span className="min-w-0 break-all">{children}</span>
     </button>
   );
 }
@@ -182,7 +182,7 @@ function createMarkdownComponents(
       );
     },
     code: ({ children }) => (
-      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-foreground">
+      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-foreground break-words [overflow-wrap:anywhere]">
         {children}
       </code>
     ),
@@ -193,7 +193,7 @@ function createMarkdownComponents(
             href={href}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-primary underline underline-offset-2 hover:opacity-80"
+            className="text-primary underline underline-offset-2 hover:opacity-80 [overflow-wrap:anywhere]"
           >
             {children}
           </a>
@@ -225,7 +225,7 @@ export function MessageContent({
   );
 
   return (
-    <div className="text-sm leading-relaxed text-foreground break-words">
+    <div className="min-w-0 max-w-full text-sm leading-relaxed text-foreground break-words [overflow-wrap:anywhere]">
       {text.length > 0 && (
         <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
           {text}

@@ -37,6 +37,8 @@ pub struct RecordedTurnStart {
     pub prompt: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub autonomy: Option<crate::agents::model::AutonomyLevel>,
+    pub writable_roots: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +48,13 @@ pub struct RecordedTurnSteer {
     pub thread_id: String,
     pub turn_id: String,
     pub prompt: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedTurnInterrupt {
+    pub workstream_id: String,
+    pub thread_id: String,
+    pub turn_id: String,
 }
 
 #[derive(Default)]
@@ -58,6 +67,7 @@ struct MockState {
     started_threads: Vec<RecordedThreadStart>,
     started_turns: Vec<RecordedTurnStart>,
     steered_turns: Vec<RecordedTurnSteer>,
+    interrupted_turns: Vec<RecordedTurnInterrupt>,
     resumed_threads: Vec<String>,
     resume_failures: HashMap<String, RuntimeError>,
     fail_read_when_unloaded: bool,
@@ -164,6 +174,10 @@ impl MockCodexRuntime {
 
     pub fn recorded_turn_steers(&self) -> Vec<RecordedTurnSteer> {
         self.state.lock().unwrap().steered_turns.clone()
+    }
+
+    pub fn recorded_turn_interrupts(&self) -> Vec<RecordedTurnInterrupt> {
+        self.state.lock().unwrap().interrupted_turns.clone()
     }
 
     pub fn resumed_threads(&self) -> Vec<String> {
@@ -300,6 +314,8 @@ impl CodexRuntime for MockCodexRuntime {
                 prompt: prompt.to_string(),
                 model: options.model,
                 effort: options.effort,
+                autonomy: options.autonomy,
+                writable_roots: options.writable_roots,
             });
 
             let reply = format!("Mock reply to: {prompt}");
@@ -398,6 +414,23 @@ impl CodexRuntime for MockCodexRuntime {
         });
 
         Ok(turn_id)
+    }
+
+    async fn interrupt_turn(
+        &self,
+        workstream_id: &str,
+        thread_id: &str,
+    ) -> Result<(), RuntimeError> {
+        let mut state = self.state.lock().unwrap();
+        let Some(turn_id) = state.active_turns.remove(thread_id) else {
+            return Err(RuntimeError::NoActiveTurn);
+        };
+        state.interrupted_turns.push(RecordedTurnInterrupt {
+            workstream_id: workstream_id.to_string(),
+            thread_id: thread_id.to_string(),
+            turn_id,
+        });
+        Ok(())
     }
 
     async fn resolve_approval(

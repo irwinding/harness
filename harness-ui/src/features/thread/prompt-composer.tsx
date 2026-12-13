@@ -1,17 +1,23 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowUp, Folder, Loader2 } from "lucide-react";
+import { AlertCircle, ArrowUp, Folder, Loader2, Square } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
   modelsQueryOptions,
+  type AutonomyLevel,
   type StartAgentTurnRequest,
 } from "@/features/agents/api";
+import {
+  AutonomyPicker,
+  isAutonomyLevel,
+} from "@/features/thread/autonomy-picker";
 import { ModelEffortPicker } from "@/features/thread/model-effort-picker";
 import { cn } from "@/lib/utils";
 
 const MODEL_STORAGE_KEY = "harness.selectedModel";
 const EFFORT_STORAGE_KEY = "harness.selectedEffort";
+const AUTONOMY_STORAGE_KEY = "harness.selectedAutonomy";
 
 function readStoredValue(key: string): string | null {
   try {
@@ -42,9 +48,11 @@ export interface PromptComposerProps {
   disabled?: boolean;
   isRunning?: boolean;
   isSubmitting?: boolean;
+  isInterrupting?: boolean;
   error?: string | null;
   repoPath?: string | null;
   onClearError?: () => void;
+  onStop?: () => Promise<void>;
   onSubmit: (request: StartAgentTurnRequest) => Promise<void>;
 }
 
@@ -52,9 +60,11 @@ export function PromptComposer({
   disabled = false,
   isRunning = false,
   isSubmitting = false,
+  isInterrupting = false,
   error = null,
   repoPath = null,
   onClearError,
+  onStop,
   onSubmit,
 }: PromptComposerProps) {
   const [value, setValue] = React.useState("");
@@ -64,6 +74,12 @@ export function PromptComposer({
   const [selectedEffort, setSelectedEffort] = React.useState<string>(() => {
     return readStoredValue(EFFORT_STORAGE_KEY) ?? "";
   });
+  const [selectedAutonomy, setSelectedAutonomy] = React.useState<AutonomyLevel>(
+    () => {
+      const stored = readStoredValue(AUTONOMY_STORAGE_KEY);
+      return isAutonomyLevel(stored) ? stored : "default";
+    }
+  );
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
 
   const modelsQuery = useQuery(modelsQueryOptions());
@@ -114,6 +130,40 @@ export function PromptComposer({
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [value]);
 
+  React.useEffect(() => {
+    if (!isRunning || disabled || isInterrupting || !onStop) return;
+
+    function handleGlobalKeyDown(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return;
+      }
+
+      // Let open popovers, menus, or modal dialogs consume Escape without stopping the turn.
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]'
+        )
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      void onStop?.();
+    }
+
+    document.addEventListener("keydown", handleGlobalKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleGlobalKeyDown);
+    };
+  }, [isRunning, disabled, isInterrupting, onStop]);
+
   function handleModelChange(nextModelId: string) {
     setSelectedModel(nextModelId);
     writeStoredValue(MODEL_STORAGE_KEY, nextModelId);
@@ -122,6 +172,11 @@ export function PromptComposer({
   function handleEffortChange(nextEffort: string) {
     setSelectedEffort(nextEffort);
     writeStoredValue(EFFORT_STORAGE_KEY, nextEffort);
+  }
+
+  function handleAutonomyChange(nextAutonomy: AutonomyLevel) {
+    setSelectedAutonomy(nextAutonomy);
+    writeStoredValue(AUTONOMY_STORAGE_KEY, nextAutonomy);
   }
 
   async function submitPrompt() {
@@ -135,6 +190,7 @@ export function PromptComposer({
         prompt: trimmed,
         ...(activeModel ? { model: activeModel.id } : {}),
         ...(activeEffort ? { effort: activeEffort } : {}),
+        autonomy: selectedAutonomy,
       });
     } catch {
       // Restore draft if submission fails so the user doesn't lose their prompt.
@@ -209,6 +265,12 @@ export function PromptComposer({
               />
             )}
 
+            <AutonomyPicker
+              value={selectedAutonomy}
+              disabled={isDisabled}
+              onChange={handleAutonomyChange}
+            />
+
             {repoPath && anchoredFolderName && (
               <span
                 data-slot="workspace-folder-badge"
@@ -221,26 +283,41 @@ export function PromptComposer({
             )}
           </div>
 
-          <Button
-            type="button"
-            size="sm"
-            disabled={!canSubmit}
-            onClick={() => void submitPrompt()}
-            aria-label={isSubmitting ? "Sending" : "Send prompt"}
-            className="h-7 gap-1.5 px-2.5 text-xs"
-          >
-            {isSubmitting ? (
-              <>
+          {isRunning ? (
+            <Button
+              type="button"
+              size="icon"
+              disabled={disabled || isInterrupting || !onStop}
+              onClick={() => void onStop?.()}
+              aria-label={isInterrupting ? "Stopping" : "Stop turn"}
+              title="Stop (Esc)"
+              data-slot="stop-turn-button"
+              className="size-7 rounded-md bg-foreground text-background hover:bg-foreground/85"
+            >
+              {isInterrupting ? (
                 <Loader2 className="size-3.5 animate-spin" />
-                Send
-              </>
-            ) : (
-              <>
+              ) : (
+                <Square className="size-3 fill-current" />
+              )}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="icon"
+              disabled={!canSubmit}
+              onClick={() => void submitPrompt()}
+              aria-label={isSubmitting ? "Sending" : "Send prompt"}
+              title="Send"
+              data-slot="send-turn-button"
+              className="size-7 rounded-md"
+            >
+              {isSubmitting ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
                 <ArrowUp className="size-3.5" />
-                Send
-              </>
-            )}
-          </Button>
+              )}
+            </Button>
+          )}
         </div>
       </div>
     </div>

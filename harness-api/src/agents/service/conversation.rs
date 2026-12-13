@@ -1,5 +1,8 @@
 use crate::agents::{
-    model::{AgentError, AgentStatus, PromptText, StartTurnResponse, merge_thread_turns},
+    model::{
+        AgentError, AgentStatus, InterruptTurnResponse, PromptText, StartTurnResponse,
+        merge_thread_turns,
+    },
     repo, tools,
 };
 use crate::runtime::{
@@ -125,6 +128,9 @@ pub async fn start_turn(
         ThreadStartConfig::for_agent(cwd, writable_roots, &permissions, None)
     };
 
+    let mut options = options;
+    options.writable_roots = config.writable_roots.clone();
+
     let outcome: Result<(String, String), RuntimeError> = match agent.thread_id {
         None => match runtime
             .start_thread(&agent.workstream_id, &agent.id, config)
@@ -247,6 +253,54 @@ pub async fn start_turn(
             Err(AgentError::Internal(err.to_string()))
         }
     }
+}
+
+pub async fn interrupt_turn(
+    db: &Arc<Mutex<Connection>>,
+    runtime: &dyn CodexRuntime,
+    agent_id: &str,
+) -> Result<InterruptTurnResponse, AgentError> {
+    let agent = {
+        let conn = db.lock().unwrap();
+        repo::find_by_id(&conn, agent_id)
+            .map_err(|e| AgentError::Internal(e.to_string()))?
+            .ok_or(AgentError::AgentNotFound)?
+    };
+
+    let mut next_status = agent.status;
+    let should_mark_idle = match agent.thread_id.as_deref() {
+        Some(thread_id) => match runtime
+            .interrupt_turn(&agent.workstream_id, thread_id)
+            .await
+        {
+            Ok(()) => false,
+            Err(RuntimeError::NoActiveTurn) => agent.status == AgentStatus::Running,
+            Err(err) => return Err(AgentError::Internal(err.to_string())),
+        },
+        None => agent.status == AgentStatus::Running,
+    };
+
+    if should_mark_idle {
+        let now = shared::now_utc();
+        {
+            let conn = db.lock().unwrap();
+            let _ = repo::update_status(&conn, &agent.id, AgentStatus::Idle, &now);
+        }
+        next_status = AgentStatus::Idle;
+        runtime.publish_event(
+            &agent.workstream_id,
+            WorkstreamEvent::AgentStatus {
+                workstream_id: agent.workstream_id.clone(),
+                agent_id: agent.id.clone(),
+                status: AgentStatus::Idle,
+            },
+        );
+    }
+
+    Ok(InterruptTurnResponse {
+        agent_id: agent.id,
+        status: next_status,
+    })
 }
 
 pub async fn get_agent_thread(

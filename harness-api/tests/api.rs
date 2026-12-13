@@ -1037,6 +1037,121 @@ async fn list_models_and_forward_model_and_effort_on_start_turn() {
     assert_eq!(recorded[0].prompt, "Explain ownership");
     assert_eq!(recorded[0].model.as_deref(), Some("gpt-6.2-astra"));
     assert_eq!(recorded[0].effort.as_deref(), Some("xhigh"));
+    assert_eq!(
+        recorded[0].autonomy,
+        Some(harness_api::agents::model::AutonomyLevel::Default)
+    );
+
+    // Explicit autonomy on an anchored workstream preserves writable_roots
+    let repo_dir = app.temp_dir.join("autonomy-repo");
+    std::fs::create_dir_all(&repo_dir).expect("create repo dir");
+    let (status, created_body) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({
+                "name": "Autonomy WS",
+                "repo_path": repo_dir.to_string_lossy()
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created_ws: Value = serde_json::from_str(&created_body).unwrap();
+    let anchored_orch_id = created_ws["orchestrator"]["id"].as_str().unwrap();
+    let ws_space = created_ws["workstream"]["workspace_path"].as_str().unwrap();
+    let canonical_ws_space = std::fs::canonicalize(ws_space)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/agents/{anchored_orch_id}/turns"),
+            Some(json!({
+                "prompt": "Run checks",
+                "autonomy": "workspace_auto"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    let recorded = app.mock_runtime.recorded_turn_starts();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(
+        recorded[1].autonomy,
+        Some(harness_api::agents::model::AutonomyLevel::WorkspaceAuto)
+    );
+    assert_eq!(recorded[1].writable_roots, vec![canonical_ws_space]);
+
+    // Invalid autonomy value is rejected with 4xx
+    let (status, _) = app
+        .request(
+            "POST",
+            &format!("/agents/{anchored_orch_id}/turns"),
+            Some(json!({
+                "prompt": "Invalid",
+                "autonomy": "god_mode"
+            })),
+        )
+        .await;
+    assert!(status.is_client_error());
+}
+
+#[tokio::test]
+async fn interrupt_agent_turn_forwards_to_runtime_and_handles_idle_gracefully() {
+    let app = TestApp::new();
+    let (status, created_body) = app
+        .request(
+            "POST",
+            "/workstreams",
+            Some(json!({
+                "name": "Interrupt WS",
+                "repo_path": app.temp_dir.to_string_lossy()
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: Value = serde_json::from_str(&created_body).unwrap();
+    let orch_id = created["orchestrator"]["id"].as_str().unwrap().to_string();
+
+    // 1. Start a turn so the agent has an active turn
+    let (status, body) = app
+        .request(
+            "POST",
+            &format!("/agents/{orch_id}/turns"),
+            Some(json!({ "prompt": "Long running task" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let started: Value = serde_json::from_str(&body).unwrap();
+    let expected_turn_id = started["turn_id"].as_str().unwrap().to_string();
+
+    // 2. Interrupt the active turn -> 202 and runtime records interrupt
+    let (status, body) = app
+        .request("POST", &format!("/agents/{orch_id}/interrupt"), None)
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let resp: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(resp["agent_id"], orch_id);
+
+    let interrupts = app.mock_runtime.recorded_turn_interrupts();
+    assert_eq!(interrupts.len(), 1);
+    assert_eq!(interrupts[0].turn_id, expected_turn_id);
+
+    // 3. Interrupting again when no active turn exists handles gracefully and marks idle
+    let (status, body) = app
+        .request("POST", &format!("/agents/{orch_id}/interrupt"), None)
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let resp: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(resp["status"], "idle");
+
+    // 4. Unknown agent -> 404
+    let (status, _) = app
+        .request("POST", "/agents/nonexistent/interrupt", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

@@ -1,7 +1,9 @@
 use super::types::{
     ApprovalDecisionKind, ApprovalKind, DynamicToolCallRequest, DynamicToolCallResponse,
-    ModelOption, ThreadHistory, ThreadItemView, ThreadStartConfig, ThreadTurn, WorkstreamEvent,
+    ModelOption, ThreadHistory, ThreadItemView, ThreadStartConfig, ThreadTurn, TurnOptions,
+    WorkstreamEvent,
 };
+use crate::agents::model::AutonomyLevel;
 use serde_json::{Value, json};
 
 pub fn build_initialize_request(id: u64) -> Value {
@@ -176,8 +178,7 @@ pub fn build_turn_start_request(
     id: u64,
     thread_id: &str,
     prompt: &str,
-    model: Option<&str>,
-    effort: Option<&str>,
+    options: &TurnOptions,
 ) -> Value {
     let mut params = json!({
         "threadId": thread_id,
@@ -188,11 +189,46 @@ pub fn build_turn_start_request(
             }
         ]
     });
-    if let Some(model) = model {
-        params["model"] = Value::String(model.to_string());
+    if let Some(model) = &options.model {
+        params["model"] = Value::String(model.clone());
     }
-    if let Some(effort) = effort {
-        params["effort"] = Value::String(effort.to_string());
+    if let Some(effort) = &options.effort {
+        params["effort"] = Value::String(effort.clone());
+    }
+    if let Some(autonomy) = options.autonomy {
+        let (approval_policy, sandbox_policy) = match autonomy {
+            AutonomyLevel::ReadOnly => (
+                "on-request",
+                json!({
+                    "type": "readOnly",
+                    "networkAccess": false,
+                }),
+            ),
+            AutonomyLevel::Default => (
+                "on-request",
+                json!({
+                    "type": "workspaceWrite",
+                    "writableRoots": options.writable_roots,
+                    "networkAccess": false,
+                }),
+            ),
+            AutonomyLevel::WorkspaceAuto => (
+                "never",
+                json!({
+                    "type": "workspaceWrite",
+                    "writableRoots": options.writable_roots,
+                    "networkAccess": true,
+                }),
+            ),
+            AutonomyLevel::FullAuto => (
+                "never",
+                json!({
+                    "type": "dangerFullAccess",
+                }),
+            ),
+        };
+        params["approvalPolicy"] = Value::String(approval_policy.to_string());
+        params["sandboxPolicy"] = sandbox_policy;
     }
     json!({
         "jsonrpc": "2.0",
@@ -221,6 +257,18 @@ pub fn build_turn_steer_request(
                     "text": prompt,
                 }
             ]
+        }
+    })
+}
+
+pub fn build_turn_interrupt_request(id: u64, thread_id: &str, turn_id: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "turn/interrupt",
+        "params": {
+            "threadId": thread_id,
+            "turnId": turn_id,
         }
     })
 }
@@ -784,15 +832,114 @@ mod tests {
 
     #[test]
     fn build_turn_start_request_handles_optional_model_and_effort() {
-        let without = build_turn_start_request(1, "thr_1", "Hello", None, None);
+        let without = build_turn_start_request(1, "thr_1", "Hello", &TurnOptions::default());
         assert_eq!(without["method"], "turn/start");
         assert_eq!(without["params"]["threadId"], "thr_1");
         assert!(without["params"].get("model").is_none());
         assert!(without["params"].get("effort").is_none());
+        assert!(without["params"].get("approvalPolicy").is_none());
+        assert!(without["params"].get("sandboxPolicy").is_none());
 
-        let with = build_turn_start_request(2, "thr_1", "Hello", Some("gpt-6.2-sol"), Some("high"));
+        let with = build_turn_start_request(
+            2,
+            "thr_1",
+            "Hello",
+            &TurnOptions {
+                model: Some("gpt-6.2-sol".to_string()),
+                effort: Some("high".to_string()),
+                autonomy: None,
+                writable_roots: Vec::new(),
+            },
+        );
         assert_eq!(with["params"]["model"], "gpt-6.2-sol");
         assert_eq!(with["params"]["effort"], "high");
+    }
+
+    #[test]
+    fn build_turn_start_request_maps_all_four_autonomy_levels() {
+        let roots = vec!["/workspaces/ws_1".to_string()];
+
+        let read_only = build_turn_start_request(
+            1,
+            "thr_1",
+            "Inspect",
+            &TurnOptions {
+                autonomy: Some(AutonomyLevel::ReadOnly),
+                writable_roots: roots.clone(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(read_only["params"]["approvalPolicy"], "on-request");
+        assert_eq!(
+            read_only["params"]["sandboxPolicy"],
+            json!({ "type": "readOnly", "networkAccess": false })
+        );
+
+        let default_req = build_turn_start_request(
+            2,
+            "thr_1",
+            "Edit",
+            &TurnOptions {
+                autonomy: Some(AutonomyLevel::Default),
+                writable_roots: roots.clone(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(default_req["params"]["approvalPolicy"], "on-request");
+        assert_eq!(
+            default_req["params"]["sandboxPolicy"],
+            json!({
+                "type": "workspaceWrite",
+                "writableRoots": ["/workspaces/ws_1"],
+                "networkAccess": false
+            })
+        );
+
+        let workspace_auto = build_turn_start_request(
+            3,
+            "thr_1",
+            "Run tests",
+            &TurnOptions {
+                autonomy: Some(AutonomyLevel::WorkspaceAuto),
+                writable_roots: roots,
+                ..Default::default()
+            },
+        );
+        assert_eq!(workspace_auto["params"]["approvalPolicy"], "never");
+        assert_eq!(
+            workspace_auto["params"]["sandboxPolicy"],
+            json!({
+                "type": "workspaceWrite",
+                "writableRoots": ["/workspaces/ws_1"],
+                "networkAccess": true
+            })
+        );
+
+        let full_auto = build_turn_start_request(
+            4,
+            "thr_1",
+            "Deploy",
+            &TurnOptions {
+                autonomy: Some(AutonomyLevel::FullAuto),
+                writable_roots: vec!["/workspaces/ws_1".to_string()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(full_auto["params"]["approvalPolicy"], "never");
+        assert_eq!(
+            full_auto["params"]["sandboxPolicy"],
+            json!({ "type": "dangerFullAccess" })
+        );
+    }
+
+    #[test]
+    fn build_turn_interrupt_request_formats_params() {
+        let req = build_turn_interrupt_request(7, "thr_1", "turn_9");
+        assert_eq!(req["jsonrpc"], "2.0");
+        assert_eq!(req["id"], 7);
+        assert_eq!(req["method"], "turn/interrupt");
+        assert_eq!(req["params"]["threadId"], "thr_1");
+        assert_eq!(req["params"]["turnId"], "turn_9");
     }
 
     #[test]

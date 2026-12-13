@@ -62,7 +62,7 @@ export function ToolItemCard({ item }: ToolItemCardProps) {
   return (
     <div
       data-slot="tool-item-card"
-      className="overflow-hidden rounded-md border border-border bg-card/70 text-card-foreground"
+      className="min-w-0 max-w-full overflow-hidden rounded-md border border-border bg-card/70 text-card-foreground"
     >
       <button
         type="button"
@@ -70,7 +70,7 @@ export function ToolItemCard({ item }: ToolItemCardProps) {
         disabled={!hasDetail}
         aria-expanded={hasDetail ? expanded : undefined}
         className={cn(
-          "flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs transition-colors",
+          "flex w-full min-w-0 items-center gap-2.5 px-3 py-2 text-left text-xs transition-colors",
           hasDetail
             ? "cursor-pointer hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             : "cursor-default"
@@ -120,11 +120,11 @@ export function ToolItemCard({ item }: ToolItemCardProps) {
       {hasDetail && expanded && (
         <div className="border-t border-border bg-muted/50">
           {isReasoning && !output ? (
-            <div className="max-h-72 overflow-auto px-3 py-2.5 text-xs leading-relaxed text-muted-foreground whitespace-pre-wrap break-words">
+            <div className="max-h-72 max-w-full overflow-auto px-3 py-2.5 text-xs leading-relaxed text-muted-foreground whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
               {detailBody}
             </div>
           ) : (
-            <pre className="max-h-72 overflow-auto px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words">
+            <pre className="max-h-72 max-w-full overflow-auto px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
               {detailBody}
             </pre>
           )}

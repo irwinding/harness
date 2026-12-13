@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   agentThreadQueryOptions,
+  interruptAgentTurn,
   resolveApproval,
   startAgentTurn,
   workstreamAgentsQueryKey,
@@ -718,6 +719,20 @@ export function useWorkstreamThread(
     },
   });
 
+  const interruptTurnMutation = useMutation({
+    mutationFn: async () => {
+      if (!activeAgentId) {
+        throw new Error("No agent is available for this workstream.");
+      }
+      return interruptAgentTurn(activeAgentId);
+    },
+    onSuccess: (response) => {
+      if (response.status !== "running") {
+        updateCachedAgentStatus(response.agent_id, response.status);
+      }
+    },
+  });
+
   const decideApproval = useCallback(
     async (requestId: string, decision: ApprovalDecision) => {
       await resolveApproval(workstreamId, requestId, decision);
@@ -746,6 +761,8 @@ export function useWorkstreamThread(
     sendPrompt: sendTurnMutation.mutateAsync,
     sendError: sendTurnMutation.error,
     clearSendError: sendTurnMutation.reset,
+    isInterrupting: interruptTurnMutation.isPending,
+    stopTurn: interruptTurnMutation.mutateAsync,
     decideApproval,
   };
 }

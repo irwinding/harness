@@ -1,6 +1,6 @@
 use super::model::{
-    Agent, AgentDetail, AgentError, ModelId, PromptText, ReasoningEffort, StartTurnRequest,
-    StartTurnResponse,
+    Agent, AgentDetail, AgentError, InterruptTurnResponse, ModelId, PromptText, ReasoningEffort,
+    StartTurnRequest, StartTurnResponse,
 };
 use super::service;
 use crate::runtime::{ModelOption, ThreadHistory, TurnOptions};
@@ -88,16 +88,33 @@ pub async fn start_turn(
         .map_err(map_err)?
         .map(ReasoningEffort::into_inner);
 
+    let autonomy = Some(body.autonomy.unwrap_or_default());
+
     let started = service::start_turn(
         &state.db,
         state.runtime.as_ref(),
         &id,
         prompt,
-        TurnOptions { model, effort },
+        TurnOptions {
+            model,
+            effort,
+            autonomy,
+            writable_roots: Vec::new(),
+        },
     )
     .await
     .map_err(map_err)?;
     Ok((StatusCode::ACCEPTED, Json(started)))
+}
+
+pub async fn interrupt_turn(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<InterruptTurnResponse>), (StatusCode, String)> {
+    let response = service::interrupt_turn(&state.db, state.runtime.as_ref(), &id)
+        .await
+        .map_err(map_err)?;
+    Ok((StatusCode::ACCEPTED, Json(response)))
 }
 
 pub async fn get_thread(

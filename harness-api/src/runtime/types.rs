@@ -1,4 +1,4 @@
-use crate::agents::model::{Agent, AgentStatus};
+use crate::agents::model::{Agent, AgentStatus, AutonomyLevel};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,6 +209,8 @@ pub struct ModelOption {
 pub struct TurnOptions {
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub autonomy: Option<AutonomyLevel>,
+    pub writable_roots: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

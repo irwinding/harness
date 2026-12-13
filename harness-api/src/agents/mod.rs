@@ -19,5 +19,6 @@ pub fn router() -> Router<AppState> {
         .route("/models", get(routes::list_models))
         .route("/agents/{id}", get(routes::get_one))
         .route("/agents/{id}/turns", post(routes::start_turn))
+        .route("/agents/{id}/interrupt", post(routes::interrupt_turn))
         .route("/agents/{id}/thread", get(routes::get_thread))
 }
