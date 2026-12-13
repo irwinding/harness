@@ -121,10 +121,7 @@ export function PromptComposer({
 
   const anchoredFolderName = repoPath ? getFolderBasename(repoPath) : null;
   const isDisabled = disabled || isSubmitting;
-  const hasDraft = value.trim().length > 0;
-  const canSubmit = !isDisabled && hasDraft;
-  const showStopButton = isRunning;
-  const showSendButton = !isRunning || hasDraft;
+  const canSubmit = !isDisabled && value.trim().length > 0;
 
   React.useEffect(() => {
     const el = textareaRef.current;
@@ -132,6 +129,40 @@ export function PromptComposer({
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [value]);
+
+  React.useEffect(() => {
+    if (!isRunning || disabled || isInterrupting || !onStop) return;
+
+    function handleGlobalKeyDown(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return;
+      }
+
+      // Let open popovers, menus, or modal dialogs consume Escape without stopping the turn.
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]'
+        )
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      void onStop?.();
+    }
+
+    document.addEventListener("keydown", handleGlobalKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleGlobalKeyDown);
+    };
+  }, [isRunning, disabled, isInterrupting, onStop]);
 
   function handleModelChange(nextModelId: string) {
     setSelectedModel(nextModelId);
@@ -252,45 +283,41 @@ export function PromptComposer({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {showStopButton && (
-              <Button
-                type="button"
-                size="icon"
-                disabled={disabled || isInterrupting || !onStop}
-                onClick={() => void onStop?.()}
-                aria-label={isInterrupting ? "Stopping" : "Stop turn"}
-                title="Stop"
-                data-slot="stop-turn-button"
-                className="size-7 rounded-md bg-foreground text-background hover:bg-foreground/85"
-              >
-                {isInterrupting ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <Square className="size-3 fill-current" />
-                )}
-              </Button>
-            )}
-
-            {showSendButton && (
-              <Button
-                type="button"
-                size="icon"
-                disabled={!canSubmit}
-                onClick={() => void submitPrompt()}
-                aria-label={isSubmitting ? "Sending" : "Send prompt"}
-                title="Send"
-                data-slot="send-turn-button"
-                className="size-7 rounded-md"
-              >
-                {isSubmitting ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <ArrowUp className="size-3.5" />
-                )}
-              </Button>
-            )}
-          </div>
+          {isRunning ? (
+            <Button
+              type="button"
+              size="icon"
+              disabled={disabled || isInterrupting || !onStop}
+              onClick={() => void onStop?.()}
+              aria-label={isInterrupting ? "Stopping" : "Stop turn"}
+              title="Stop (Esc)"
+              data-slot="stop-turn-button"
+              className="size-7 rounded-md bg-foreground text-background hover:bg-foreground/85"
+            >
+              {isInterrupting ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Square className="size-3 fill-current" />
+              )}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="icon"
+              disabled={!canSubmit}
+              onClick={() => void submitPrompt()}
+              aria-label={isSubmitting ? "Sending" : "Send prompt"}
+              title="Send"
+              data-slot="send-turn-button"
+              className="size-7 rounded-md"
+            >
+              {isSubmitting ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <ArrowUp className="size-3.5" />
+              )}
+            </Button>
+          )}
         </div>
       </div>
     </div>
