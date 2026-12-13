@@ -5,7 +5,18 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 pub const MAX_PREVIEW_BYTES: usize = 512 * 1024;
-pub const IGNORED_DIR_NAMES: &[&str] = &[".git", "node_modules", "target", "dist", ".tanstack"];
+pub const IGNORED_DIR_NAMES: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    ".tanstack",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".mypy_cache",
+    "__pycache__",
+    ".venv",
+];
 
 #[derive(Debug)]
 pub enum WorkstreamError {
@@ -377,7 +388,7 @@ impl OpenInIdeTarget {
 }
 
 pub fn is_ignored_entry(name: &str) -> bool {
-    IGNORED_DIR_NAMES.contains(&name)
+    IGNORED_DIR_NAMES.contains(&name) || name.ends_with(".pyc")
 }
 
 pub fn format_relative_path(base: &Path, target: &Path) -> String {
@@ -680,5 +691,42 @@ mod tests {
         assert!(truncated);
         assert!(!is_binary);
         assert_eq!(content.unwrap().len(), MAX_PREVIEW_BYTES);
+    }
+
+    #[test]
+    fn is_ignored_entry_filters_cache_dirs_and_pyc_files() {
+        for ignored in [
+            ".git",
+            "node_modules",
+            "target",
+            "dist",
+            ".tanstack",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".mypy_cache",
+            "__pycache__",
+            ".venv",
+            "module.pyc",
+            "helpers.cpython-312.pyc",
+        ] {
+            assert!(
+                is_ignored_entry(ignored),
+                "expected {ignored} to be ignored"
+            );
+        }
+
+        for allowed in [
+            "plan.md",
+            "architecture-notes.md",
+            "handoff.md",
+            "notes",
+            "pyc-summary.md",
+            "report.txt",
+        ] {
+            assert!(
+                !is_ignored_entry(allowed),
+                "expected {allowed} not to be ignored"
+            );
+        }
     }
 }

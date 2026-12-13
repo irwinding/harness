@@ -53,17 +53,33 @@ pub fn orchestrator_developer_instructions(
             "You are the orchestrator agent for workstream {workstream_id}. \
              Your working directory is the anchored repository at {repo}. \
              Your workstream Shared File Space is at {shared_workspace_path}. \
-             Unless the user explicitly names another destination file, save all non-repo files \
-             (preferences, notes, plans, hand-offs, and scratch artifacts) inside \
-             {shared_workspace_path} rather than the repository or external paths such as global \
-             profiles or vaults."
+             Reserve {shared_workspace_path} strictly for curated knowledge and durable documents \
+             that the user or other agents will read later: specs, design docs, plans, \
+             architecture or research notes, decision records, summaries, hand-offs, and final \
+             reports (prefer Markdown). \
+             Unless the user explicitly names another destination file, save durable non-repo \
+             documents inside {shared_workspace_path} rather than external paths such as global \
+             profiles or vaults. \
+             Keep repository code changes in {repo}. \
+             Never put cloned repositories, scratch or helper scripts, tool or package caches \
+             (such as uv-cache, .pytest_cache, .ruff_cache, __pycache__, or node_modules), build \
+             outputs, or raw/intermediate data dumps in {shared_workspace_path}; place temporary \
+             files, caches, and disposable checkouts in /tmp."
         ),
         None => format!(
             "You are the orchestrator agent for workstream {workstream_id}. \
              Your workstream Shared File Space is at {shared_workspace_path}. \
-             Unless the user explicitly names another destination file, save all files \
-             (preferences, notes, plans, hand-offs, and scratch artifacts) inside \
-             {shared_workspace_path} rather than external paths such as global profiles or vaults."
+             Reserve {shared_workspace_path} strictly for curated knowledge and durable documents \
+             that the user or other agents will read later: specs, design docs, plans, \
+             architecture or research notes, decision records, summaries, hand-offs, and final \
+             reports (prefer Markdown). \
+             Unless the user explicitly names another destination file, save durable documents \
+             inside {shared_workspace_path} rather than external paths such as global profiles or \
+             vaults. \
+             Never put cloned repositories, scratch or helper scripts, tool or package caches \
+             (such as uv-cache, .pytest_cache, .ruff_cache, __pycache__, or node_modules), build \
+             outputs, or raw/intermediate data dumps in {shared_workspace_path}; place temporary \
+             files, caches, and disposable checkouts in /tmp."
         ),
     }
 }
@@ -426,7 +442,7 @@ mod tests {
     use super::orchestrator_developer_instructions;
 
     #[test]
-    fn orchestrator_developer_instructions_with_repo_defaults_non_repo_saves_to_shared_space() {
+    fn orchestrator_developer_instructions_with_repo_reserves_shared_space_for_curated_docs() {
         let instructions = orchestrator_developer_instructions(
             "ws-123",
             "/tmp/workspaces/ws-123",
@@ -438,15 +454,23 @@ mod tests {
             "You are the orchestrator agent for workstream ws-123. \
              Your working directory is the anchored repository at /tmp/repo. \
              Your workstream Shared File Space is at /tmp/workspaces/ws-123. \
-             Unless the user explicitly names another destination file, save all non-repo files \
-             (preferences, notes, plans, hand-offs, and scratch artifacts) inside \
-             /tmp/workspaces/ws-123 rather than the repository or external paths such as global \
-             profiles or vaults."
+             Reserve /tmp/workspaces/ws-123 strictly for curated knowledge and durable documents \
+             that the user or other agents will read later: specs, design docs, plans, \
+             architecture or research notes, decision records, summaries, hand-offs, and final \
+             reports (prefer Markdown). \
+             Unless the user explicitly names another destination file, save durable non-repo \
+             documents inside /tmp/workspaces/ws-123 rather than external paths such as global \
+             profiles or vaults. \
+             Keep repository code changes in /tmp/repo. \
+             Never put cloned repositories, scratch or helper scripts, tool or package caches \
+             (such as uv-cache, .pytest_cache, .ruff_cache, __pycache__, or node_modules), build \
+             outputs, or raw/intermediate data dumps in /tmp/workspaces/ws-123; place temporary \
+             files, caches, and disposable checkouts in /tmp."
         );
     }
 
     #[test]
-    fn orchestrator_developer_instructions_without_repo_defaults_all_saves_to_shared_space() {
+    fn orchestrator_developer_instructions_without_repo_reserves_shared_space_for_curated_docs() {
         let instructions =
             orchestrator_developer_instructions("ws-456", "/tmp/workspaces/ws-456", None);
 
@@ -454,9 +478,17 @@ mod tests {
             instructions,
             "You are the orchestrator agent for workstream ws-456. \
              Your workstream Shared File Space is at /tmp/workspaces/ws-456. \
-             Unless the user explicitly names another destination file, save all files \
-             (preferences, notes, plans, hand-offs, and scratch artifacts) inside \
-             /tmp/workspaces/ws-456 rather than external paths such as global profiles or vaults."
+             Reserve /tmp/workspaces/ws-456 strictly for curated knowledge and durable documents \
+             that the user or other agents will read later: specs, design docs, plans, \
+             architecture or research notes, decision records, summaries, hand-offs, and final \
+             reports (prefer Markdown). \
+             Unless the user explicitly names another destination file, save durable documents \
+             inside /tmp/workspaces/ws-456 rather than external paths such as global profiles or \
+             vaults. \
+             Never put cloned repositories, scratch or helper scripts, tool or package caches \
+             (such as uv-cache, .pytest_cache, .ruff_cache, __pycache__, or node_modules), build \
+             outputs, or raw/intermediate data dumps in /tmp/workspaces/ws-456; place temporary \
+             files, caches, and disposable checkouts in /tmp."
         );
     }
 }
