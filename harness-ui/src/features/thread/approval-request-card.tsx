@@ -68,26 +68,26 @@ export function ApprovalRequestCard({
       data-slot="approval-request-card"
       data-status={approval.status}
       className={cn(
-        "rounded-lg border p-4 transition-colors",
+        "min-w-0 max-w-full overflow-hidden rounded-lg border p-4 transition-colors",
         isPending
           ? "border-[var(--status-amber-border)] bg-[var(--status-amber-bg)]/45"
           : "border-border bg-card/70"
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 max-w-full flex-1 items-start gap-2">
           <ShieldAlert
             className={cn(
-              "size-4 shrink-0",
+              "mt-0.5 size-4 shrink-0",
               isPending
                 ? "text-[var(--status-amber-fg)]"
                 : "text-muted-foreground"
             )}
           />
-          <span className="text-sm font-semibold text-foreground">
+          <span className="min-w-0 flex-1 text-sm font-semibold text-foreground break-words [overflow-wrap:anywhere]">
             {approval.title}
           </span>
-          <Badge variant="outline" className="gap-1 py-0 text-[11px]">
+          <Badge variant="outline" className="shrink-0 gap-1 py-0 text-[11px]">
             <KindIcon className="size-3" />
             {kindMeta.label}
           </Badge>
@@ -96,7 +96,7 @@ export function ApprovalRequestCard({
         {!isPending && (
           <span
             className={cn(
-              "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium",
+              "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium",
               isAccepted
                 ? "border-[var(--status-sage-border)] bg-[var(--status-sage-bg)] text-[var(--status-sage-fg)]"
                 : "border-[var(--status-crimson-border)] bg-[var(--status-crimson-bg)] text-[var(--status-crimson-fg)]"
@@ -118,7 +118,7 @@ export function ApprovalRequestCard({
       </div>
 
       {approval.detail && (
-        <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-card px-3 py-2 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-all">
+        <pre className="mt-3 max-w-full overflow-x-auto rounded-md border border-border bg-card px-3 py-2 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-all [overflow-wrap:anywhere]">
           {approval.detail}
         </pre>
       )}
@@ -126,10 +126,12 @@ export function ApprovalRequestCard({
       {error && (
         <div
           role="alert"
-          className="mt-3 flex items-center gap-2 rounded-md border border-[var(--status-crimson-border)] bg-[var(--status-crimson-bg)] px-3 py-2 text-xs text-[var(--status-crimson-fg)]"
+          className="mt-3 flex min-w-0 items-center gap-2 rounded-md border border-[var(--status-crimson-border)] bg-[var(--status-crimson-bg)] px-3 py-2 text-xs text-[var(--status-crimson-fg)]"
         >
           <AlertCircle className="size-3.5 shrink-0" />
-          <span>{error}</span>
+          <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+            {error}
+          </span>
         </div>
       )}
 

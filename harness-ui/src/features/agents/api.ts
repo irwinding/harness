@@ -23,16 +23,28 @@ export interface ModelOption {
   supported_reasoning_efforts: string[];
 }
 
+export type AutonomyLevel =
+  | "read_only"
+  | "default"
+  | "workspace_auto"
+  | "full_auto";
+
 export interface StartAgentTurnRequest {
   prompt: string;
   model?: string;
   effort?: string;
+  autonomy?: AutonomyLevel;
 }
 
 export interface StartAgentTurnResponse {
   agent_id: string;
   thread_id: string;
   turn_id: string;
+  status: AgentStatus;
+}
+
+export interface InterruptAgentTurnResponse {
+  agent_id: string;
   status: AgentStatus;
 }
 
@@ -81,12 +93,24 @@ export function startAgentTurn(
     prompt: request.prompt,
     ...(request.model ? { model: request.model } : {}),
     ...(request.effort ? { effort: request.effort } : {}),
+    ...(request.autonomy ? { autonomy: request.autonomy } : {}),
   };
   return apiFetch<StartAgentTurnResponse>(
     `/agents/${encodeURIComponent(agentId)}/turns`,
     {
       method: "POST",
       body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function interruptAgentTurn(
+  agentId: string
+): Promise<InterruptAgentTurnResponse> {
+  return apiFetch<InterruptAgentTurnResponse>(
+    `/agents/${encodeURIComponent(agentId)}/interrupt`,
+    {
+      method: "POST",
     }
   );
 }

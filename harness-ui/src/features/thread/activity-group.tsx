@@ -192,12 +192,12 @@ export function ActivityGroup({ items }: ActivityGroupProps) {
   const IdleIcon = items.length === 1 ? getSingleIcon(items[0].kind) : Layers;
 
   return (
-    <div data-slot="activity-group" className="flex flex-col">
+    <div data-slot="activity-group" className="flex min-w-0 max-w-full flex-col">
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
-        className="flex w-full items-center gap-2 rounded-md border border-border/80 bg-card/50 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+        className="flex w-full min-w-0 items-center gap-2 rounded-md border border-border/80 bg-card/50 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
       >
         {runningItem ? (
           <Loader2 className="size-3.5 shrink-0 animate-spin text-[var(--status-amber-fg)]" />
@@ -217,7 +217,7 @@ export function ActivityGroup({ items }: ActivityGroupProps) {
       </button>
 
       {expanded && (
-        <div className="mt-1.5 ml-3 flex flex-col gap-1.5 border-l border-border pl-3">
+        <div className="mt-1.5 ml-3 flex min-w-0 flex-col gap-1.5 border-l border-border pl-3">
           {items.map((item) => (
             <ToolItemCard key={item.id} item={item} />
           ))}

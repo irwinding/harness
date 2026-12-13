@@ -966,15 +966,7 @@ impl CodexRuntime for ProcessCodexRuntime {
         session.register_thread(thread_id, agent_id);
 
         let result = session
-            .send_request(|id| {
-                protocol::build_turn_start_request(
-                    id,
-                    thread_id,
-                    prompt,
-                    options.model.as_deref(),
-                    options.effort.as_deref(),
-                )
-            })
+            .send_request(|id| protocol::build_turn_start_request(id, thread_id, prompt, &options))
             .await?;
 
         let turn_id = result
@@ -1064,6 +1056,35 @@ impl CodexRuntime for ProcessCodexRuntime {
         );
 
         Ok(turn_id)
+    }
+
+    async fn interrupt_turn(
+        &self,
+        workstream_id: &str,
+        thread_id: &str,
+    ) -> Result<(), RuntimeError> {
+        let session = {
+            let sessions = self.sessions.lock().await;
+            sessions.get(workstream_id).cloned()
+        }
+        .ok_or(RuntimeError::NoActiveTurn)?;
+
+        let turn_id = session
+            .get_active_turn(thread_id)
+            .ok_or(RuntimeError::NoActiveTurn)?;
+
+        session
+            .send_request(|id| protocol::build_turn_interrupt_request(id, thread_id, &turn_id))
+            .await
+            .map_err(|err| match err {
+                RuntimeError::ProtocolError(msg) if is_no_active_turn_error(&msg) => {
+                    session.clear_active_turn(thread_id);
+                    RuntimeError::NoActiveTurn
+                }
+                other => other,
+            })?;
+
+        Ok(())
     }
 
     async fn resolve_approval(

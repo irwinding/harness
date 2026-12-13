@@ -85,6 +85,8 @@ function WorkstreamThreadPage() {
     sendPrompt,
     sendError,
     clearSendError,
+    isInterrupting,
+    stopTurn,
     decideApproval,
   } = useWorkstreamThread(workstreamId, selectedAgentId);
 
@@ -257,8 +259,8 @@ function WorkstreamThreadPage() {
           </button>
         </header>
 
-        <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-8 pt-6 pb-8">
-          <div className="flex flex-1 flex-col">
+        <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-1 flex-col px-8 pt-6 pb-8">
+          <div className="flex min-w-0 flex-1 flex-col">
             {isInitialLoading ? (
               <div
                 className="flex flex-1 flex-col gap-4 py-4"
@@ -302,14 +304,14 @@ function WorkstreamThreadPage() {
                 </p>
               </div>
             ) : (
-              <div className="flex flex-1 flex-col gap-6 pb-6">
+              <div className="flex min-w-0 flex-1 flex-col gap-6 pb-6">
                 {turns.map((turn) => {
                   const blocks = groupTurnEntries(turn.entries);
                   return (
                     <section
                       key={turn.id}
                       data-turn-id={turn.id}
-                      className="flex flex-col gap-3"
+                      className="flex min-w-0 flex-col gap-3"
                     >
                       {blocks.map((block) => {
                         if (block.type === "approval") {
@@ -335,8 +337,8 @@ function WorkstreamThreadPage() {
 
                         if (item.kind === "user_message") {
                           return (
-                            <div key={item.id} className="flex justify-end">
-                              <div className="max-w-[85%] rounded-lg border border-border bg-muted/75 px-4 py-2.5 text-sm leading-relaxed text-foreground whitespace-pre-wrap break-words">
+                            <div key={item.id} className="flex min-w-0 justify-end">
+                              <div className="max-w-[85%] rounded-lg border border-border bg-muted/75 px-4 py-2.5 text-sm leading-relaxed text-foreground whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                                 {item.text ?? ""}
                               </div>
                             </div>
@@ -347,7 +349,7 @@ function WorkstreamThreadPage() {
                           turn.status === "running" &&
                           item.status !== "completed";
                         return (
-                          <div key={item.id} className="max-w-full py-0.5">
+                          <div key={item.id} className="min-w-0 max-w-full py-0.5">
                             <MessageContent
                               text={item.text ?? ""}
                               isStreaming={isStreaming}
@@ -393,7 +395,11 @@ function WorkstreamThreadPage() {
               disabled={!activeAgent || Boolean(loadError)}
               isRunning={isRunning}
               isSubmitting={isSubmitting}
+              isInterrupting={isInterrupting}
               repoPath={workstream?.repo_path ?? null}
+              onStop={async () => {
+                await stopTurn();
+              }}
               error={
                 sendError instanceof Error
                   ? sendError.message

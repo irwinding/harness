@@ -14,6 +14,16 @@ pub enum AgentError {
     Internal(String),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutonomyLevel {
+    ReadOnly,
+    #[default]
+    Default,
+    WorkspaceAuto,
+    FullAuto,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentStatus {
@@ -142,6 +152,7 @@ pub fn resolve_worker_turn_options(
     TurnOptions {
         model: resolved_model,
         effort: resolved_effort,
+        ..Default::default()
     }
 }
 
@@ -182,6 +193,7 @@ pub struct StartTurnRequest {
     pub prompt: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub autonomy: Option<AutonomyLevel>,
 }
 
 #[derive(Serialize)]
@@ -189,6 +201,12 @@ pub struct StartTurnResponse {
     pub agent_id: String,
     pub thread_id: String,
     pub turn_id: String,
+    pub status: AgentStatus,
+}
+
+#[derive(Serialize)]
+pub struct InterruptTurnResponse {
+    pub agent_id: String,
     pub status: AgentStatus,
 }
 
@@ -285,6 +303,32 @@ mod tests {
             ReasoningEffort::parse("".to_string()),
             Err(AgentError::InvalidEffort)
         ));
+    }
+
+    #[test]
+    fn autonomy_level_serde_round_trips_and_rejects_unknown() {
+        let cases = [
+            (AutonomyLevel::ReadOnly, r#""read_only""#),
+            (AutonomyLevel::Default, r#""default""#),
+            (AutonomyLevel::WorkspaceAuto, r#""workspace_auto""#),
+            (AutonomyLevel::FullAuto, r#""full_auto""#),
+        ];
+
+        for (level, expected_json) in cases {
+            assert_eq!(serde_json::to_string(&level).unwrap(), expected_json);
+            let parsed: AutonomyLevel = serde_json::from_str(expected_json).unwrap();
+            assert_eq!(parsed, level);
+        }
+
+        assert_eq!(AutonomyLevel::default(), AutonomyLevel::Default);
+        assert!(serde_json::from_str::<AutonomyLevel>(r#""invalid""#).is_err());
+
+        let req_default: StartTurnRequest = serde_json::from_str(r#"{"prompt":"hi"}"#).unwrap();
+        assert_eq!(req_default.autonomy, None);
+
+        let req_full: StartTurnRequest =
+            serde_json::from_str(r#"{"prompt":"hi","autonomy":"full_auto"}"#).unwrap();
+        assert_eq!(req_full.autonomy, Some(AutonomyLevel::FullAuto));
     }
 
     #[test]
